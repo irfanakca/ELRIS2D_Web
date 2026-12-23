@@ -1,0 +1,80 @@
+# ELRIS2D_Web — 2B özdirenç / IP ters çözüm
+
+Elektrik özdirenç tomografisi (ERT) ve IP (yüklenebilirlik) verileri için 2B ters
+çözüm programı. `.DAT` metin biçimindeki ölçüm dosyalarını okur; yayımlanmış
+yöntemlerle (deGroot-Hedlin & Constable 1990, Loke & Barker 1996,
+Dey & Morrison 1979) sıfırdan yazılmıştır. Arayüz tarayıcıda çalışır; hesaplar
+yerel bilgisayarda yapılır, veri hiçbir yere gönderilmez.
+
+*English: 2D electrical resistivity / IP inversion (smoothness-constrained
+Gauss-Newton, 2.5D finite-element forward model) with a local browser UI.*
+
+## Kurulum
+
+**pip**
+
+```bash
+pip install elris2d-web       # PyPI'de yayımlandıktan sonra
+# ya da doğrudan GitHub'dan:
+pip install git+https://github.com/irfanakca/ELRIS2D_Web.git
+```
+
+**conda**
+
+```bash
+conda install -c conda-forge elris2d-web   # conda-forge'a kabul edildikten sonra
+# ya da kaynaktan:
+conda env create -f environment.yml && conda activate elris2d-web
+```
+
+Gereken paketler: Python ≥ 3.10, numpy, scipy, flask (ve "Gözat" penceresi için tkinter).
+
+## Çalıştırma
+
+```bash
+elris2d-web                         # tarayıcıda http://127.0.0.1:8765 açılır
+elris2d-web --dir D:\Saha\2026      # gezgin bu klasörde açılsın
+elris2d-web --port 9000 --no-browser
+python -m elris2d_web               # kurulum yapmadan, kaynak klasörden
+```
+
+Windows'ta kaynak klasördeki `ELRIS2D_Web.bat` dosyasına çift tıklamak da yeterlidir.
+
+## Özellikler
+
+* Dizilimler: Wenner (α, β, γ), pol-pol, dipol-dipol, pol-dipol (ileri/geri),
+  Wenner-Schlumberger, genel dizilim; IP, topografya, uzak elektrot
+* L2 / L1 (robust) veri ve model kısıtları, sönüm takvimi, çizgi araması, quasi-Newton
+* Ölçülen / hesaplanan yapma kesitler ve model; gerçek ölçek, duyarlılık maskesi,
+  renk paletleri (ters çevrilebilir)
+* Veri ayıklama (tıkla/sürükle), hatalı veri çıkarma, XYZ / blok / veri dışa aktarma, PNG
+* Açık / koyu tema, klavye kısayolları
+
+Henüz desteklenmeyenler: kuyu (borehole) verileri, ekvatoryal dipol-dipol.
+
+## Çekirdek
+
+| Modül | İçerik |
+|---|---|
+| `elris2d_web/core/datfile.py` | `.DAT` okuyucu |
+| `elris2d_web/core/fwd.py` | 2.5B FEM ileri çözüm, karışık sınır koşulu, dalga sayısı kuadratürü, sayısal geometrik faktör, karşıtlık ilkesiyle Jacobian |
+| `elris2d_web/core/fastlapack.py` | Bantlı Cholesky (LAPACK dpbtrf/dpbtrs) — ctypes ile GIL'siz, çok çekirdekli; bulunamazsa scipy'ye düşer |
+| `elris2d_web/core/inversion.py` | Düzgünlük kısıtlı Gauss-Newton, L1/L2, Broyden, doğrusal IP ters çözümü |
+| `elris2d_web/server.py`, `elris2d_web/web/` | Yerel web sunucusu ve arayüz |
+
+## Test
+
+```bash
+pip install -e ".[test]"
+pytest -q                 # sentetik testler, veri dosyası gerekmez
+```
+
+## Kısayollar
+
+↑↓ dosyalar · Enter aç · Backspace üst klasör · Ctrl+F filtre · Ctrl+O klasör seç ·
+F5 ters çözüm · Esc durdur · E veri ayıklama · ←→ iterasyonlar · S ayarlar · T tema ·
+R renk ölçeğini ters çevir
+
+## Lisans
+
+MIT — ayrıntılar için [LICENSE](LICENSE) dosyasına bakın.

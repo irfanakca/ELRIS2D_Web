@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# Saha / örnek verileri ve sonuçlar depoya girmez
+*.dat
+*.DAT
+*.inv
+*.INV
+*_elris2d_*.xyz
+*_elris2d_*.csv
+
+# Editör
+.vscode/
+.idea/

@@ -1,0 +1,17 @@
+# Kaynaktan geliştirme ortamı:
+#   conda env create -f environment.yml
+#   conda activate elris2d-web
+#   elris2d-web
+name: elris2d-web
+channels:
+  - conda-forge
+dependencies:
+  - python>=3.10
+  - numpy
+  - scipy
+  - flask
+  - tk
+  - pytest
+  - pip
+  - pip:
+      - -e .

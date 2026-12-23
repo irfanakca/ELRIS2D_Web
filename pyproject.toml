@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=77", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "elris2d-web"
+dynamic = ["version"]
+description = "ELRIS2D_Web: 2D electrical resistivity / IP inversion with a browser UI"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "İrfan Akca" }]
+keywords = ["geophysics", "ERT", "electrical resistivity tomography", "inversion", "induced polarization"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Intended Audience :: Science/Research",
+    "Topic :: Scientific/Engineering :: Physics",
+]
+dependencies = [
+    "numpy>=1.24",
+    "scipy>=1.10",
+    "flask>=2.3",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+elris2d-web = "elris2d_web.server:main"
+
+[project.urls]
+Homepage = "https://github.com/irfanakca/ELRIS2D_Web"
+Issues = "https://github.com/irfanakca/ELRIS2D_Web/issues"
+
+[tool.setuptools]
+packages = ["elris2d_web", "elris2d_web.core"]
+
+[tool.setuptools.package-data]
+elris2d_web = ["web/*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "elris2d_web.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
