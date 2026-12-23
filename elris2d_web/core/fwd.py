@@ -84,6 +84,11 @@ class ModelGrid:
     block_index: list            # her katman için sütun->blok indeksi dizisi
     nblocks: int
     blocks: np.ndarray           # (nb, 5): layer, c0, c1 (sütun aralığı), xmin,xmax (görsel)
+    cells: object = None         # PolyCells (voronoi / triangle); None -> dikdörtgen bloklar
+
+    @property
+    def kind(self) -> str:
+        return self.cells.kind if self.cells is not None else "rect"
 
     def layer_of_block(self) -> np.ndarray:
         return self.blocks[:, 0].astype(int)
@@ -94,9 +99,11 @@ FIRST_LAYER_MIN, FIRST_LAYER_MAX = 0.15, 1.0   # ilk katman kalınlığı / elek
 
 def make_model(survey: Survey, opts: dict | None = None) -> ModelGrid:
     o = {"first_layer": None, "first_layer_factor": 0.5, "layer_factor": 1.10, "depth_factor": 1.0,
-         "half_width": False, "trapezoid": True, "max_block_ratio": 10.0}
+         "half_width": False, "trapezoid": True, "max_block_ratio": 10.0, "cell_kind": "rect"}
     if opts:
         o.update({k: v for k, v in opts.items() if v is not None})
+    if o["cell_kind"] in ("voronoi", "triangle"):
+        return _make_poly_model(survey, o)
     el = survey.electrodes()
     ex = np.unique(np.round(el[:, 0], 6))
     if o["half_width"]:
@@ -110,6 +117,23 @@ def make_model(survey: Survey, opts: dict | None = None) -> ModelGrid:
         edges = np.concatenate([edges[:-1:2], edges[-1:]])
         mg = _build_model(survey, edges, o)
     return mg
+
+
+def _make_poly_model(survey: Survey, o: dict) -> ModelGrid:
+    """Voronoi / üçgen hücreli model.  Katman derinlikleri (ilk katman, artış,
+    derinlik çarpanı) dikdörtgen modelle aynı kurallarla belirlenir ve FEM ağının
+    düşey düğümleri olarak da kullanılır; hücreler ilk–son elektrot arasını tam
+    genişlikte kaplar."""
+    from .cells import build_cells
+    ex = np.unique(np.round(survey.electrodes()[:, 0], 6))
+    base = _build_model(survey, ex.copy(), {**o, "trapezoid": False})
+    cells = build_cells(o["cell_kind"], float(ex[0]), float(ex[-1]), base.layer_depths, survey.unit,
+                        max_cells=int(max(50, o["max_block_ratio"] * survey.n)))
+    lay = cells.layer_index(base.layer_depths)
+    bb = np.array([(p[:, 0].min(), p[:, 0].max()) for p in cells.polys])
+    blocks = np.column_stack([lay, -np.ones(cells.n), -np.ones(cells.n), bb[:, 0], bb[:, 1]])
+    return ModelGrid(base.col_edges, base.layer_depths, base.col_range, base.block_index,
+                     cells.n, blocks, cells)
 
 
 def _build_model(survey: Survey, edges: np.ndarray, o: dict) -> ModelGrid:
@@ -301,10 +325,13 @@ class FEMesh:
         lay = np.searchsorted(model.layer_depths, cz - 1e-9 * (1 + cz), side="left")
         lay = np.minimum(lay, len(model.layer_depths) - 1)
         col = np.clip(np.searchsorted(model.col_edges, cx, side="right") - 1, 0, len(model.col_edges) - 2)
-        bi = np.empty(ncell, int)
-        for l in range(len(model.layer_depths)):
-            s = lay == l
-            bi[s] = model.block_index[l][col[s]]
+        if model.cells is not None:      # Voronoi / üçgen: merkezi içeren hücre
+            bi = model.cells.assign(cx, cz)
+        else:
+            bi = np.empty(ncell, int)
+            for l in range(len(model.layer_depths)):
+                s = lay == l
+                bi[s] = model.block_index[l][col[s]]
         self.cell_block = bi
         self.tri_block = bi[self.tri_cell]
         self.nblocks = model.nblocks

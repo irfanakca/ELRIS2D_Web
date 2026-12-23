@@ -18,6 +18,7 @@ from scipy.sparse import csr_matrix
 
 from .datfile import Survey
 from .fwd import Forward, ModelGrid, make_model
+from .cells import roughness_poly
 from .fastlapack import blas_threads
 
 
@@ -48,6 +49,7 @@ class InvOptions:
     nodes_per_spacing: int = 4
     max_block_ratio: float = 10.0
     trapezoid: bool = False         # False: model tüm katmanlarda ilk-son elektroda kadar tam genişlik
+    cell_kind: str = "rect"         # model hücreleri: "rect" (bloklar) | "voronoi" | "triangle"
 
 
 @dataclass
@@ -111,10 +113,15 @@ class Inversion:
         self.model = make_model(survey, dict(first_layer=o.first_layer, first_layer_factor=o.first_layer_factor,
                                              layer_factor=o.layer_factor,
                                              depth_factor=o.depth_factor, half_width=o.half_width,
-                                             max_block_ratio=o.max_block_ratio, trapezoid=o.trapezoid))
+                                             max_block_ratio=o.max_block_ratio, trapezoid=o.trapezoid,
+                                             cell_kind=o.cell_kind))
         self.fwd = Forward(survey, self.model, nodes_per_spacing=o.nodes_per_spacing)
         self.fwd.calibrate()
-        self.C, self.cw, self.nh = roughness(self.model, o.vh_ratio, o.depth_damping)
+        if self.model.cells is not None:
+            self.C, self.cw, self.nh = roughness_poly(self.model.cells, self.model.layer_depths,
+                                                      o.vh_ratio, o.depth_damping)
+        else:
+            self.C, self.cw, self.nh = roughness(self.model, o.vh_ratio, o.depth_damping)
         self.history: list[IterResult] = []
         self.J = None
         self.cancelled = False
