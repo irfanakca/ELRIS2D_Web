@@ -1,0 +1,458 @@
+"""ELRIS2D_Web – yerel web sunucusu.
+
+Çalıştırma:  elris2d-web             (kurulumdan sonra)
+             python -m elris2d_web   ->  tarayıcıda http://127.0.0.1:8765
+"""
+from __future__ import annotations
+
+import io
+import os
+import string
+import sys
+import threading
+import time
+import traceback
+import uuid
+import webbrowser
+from dataclasses import asdict, fields
+
+import numpy as np
+from flask import Flask, jsonify, request, send_from_directory, Response
+from scipy.interpolate import griddata
+
+from . import __version__
+from .core.datfile import read_dat, median_depth, ARRAY_NAMES
+from .core.inversion import Inversion, InvOptions
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WEB = os.path.join(HERE, "web")
+# Başlangıç klasörü: --dir / ELRIS2D_DIR, yoksa programın başlatıldığı klasör
+DEFAULT_DIR = os.environ.get("ELRIS2D_DIR") or os.getcwd()
+DATA_EXT = (".dat",)
+
+app = Flask(__name__, static_folder=None)
+JOBS: dict[str, dict] = {}
+_header_cache: dict[tuple, dict] = {}
+
+
+# ---------------------------------------------------------------- yardımcılar
+def _quick_header(path: str) -> dict:
+    """Dosya listesi için hızlı başlık okuma (önbellekli)."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return {}
+    key = (path, st.st_mtime, st.st_size)
+    if key in _header_cache:
+        return _header_cache[key]
+    info = {}
+    try:
+        with open(path, "r", encoding="latin-1", errors="replace") as fh:
+            lines = [fh.readline() for _ in range(8)]
+        lines = [l.strip() for l in lines if l.strip()]
+        arr = int(float(lines[2].replace(",", " ").split()[0]))
+        info["array"] = ARRAY_NAMES.get(arr, f"Tip {arr}")
+        if arr == 11:
+            info["n"] = int(float(lines[6].split()[0])) if len(lines) > 6 else None
+        else:
+            info["n"] = int(float(lines[3].split()[0]))
+        info["title"] = lines[0].strip('"')[:60]
+    except Exception:
+        info["array"] = "?"
+    _header_cache[key] = info
+    return info
+
+
+def _survey_payload(s, mask=None):
+    doi = median_depth(s)
+    mid = s.midpoints()
+    el = s.electrodes()
+    a_sp = np.nanmax(np.column_stack([s.ax, s.bx, s.mx, s.nx]), 1) - np.nanmin(np.column_stack([s.ax, s.bx, s.mx, s.nx]), 1)
+    return {
+        "title": s.title, "unit": s.unit, "array": s.array_name, "n": s.n,
+        "x": mid.tolist(), "depth": doi.tolist(), "rho": s.rho.tolist(),
+        "spread": a_sp.tolist(),
+        "ip": None if s.ip is None else s.ip.tolist(), "ip_unit": s.ip_unit,
+        "electrodes": el[:, 0].tolist(),
+        "topo": None if s.topo is None else s.topo.tolist(),
+        "warnings": s.warnings,
+        "abmn": [[None if not np.isfinite(v) else float(v) for v in row]
+                 for row in np.column_stack([s.ax, s.bx, s.mx, s.nx])],
+    }
+
+
+def _grid_pseudo(x, z, v, nx=320, nz=120, log=True):
+    """Yapma kesit ızgarası: log-uzayda doğrusal enterpolasyon; ızgara her yerde
+    doludur (dışı en yakın değerle) ve görünür alan, istemcide veri noktalarının
+    dışbükey örtüsüyle (pürüzsüz çokgen) kırpılır -> kenarlarda basamak/bozukluk yok."""
+    from scipy.spatial import ConvexHull
+    x, z, v = (np.asarray(a, float) for a in (x, z, v))
+    ok = np.isfinite(v) & ((v > 0) if log else True)
+    x, z, v = x[ok], z[ok], v[ok]
+    if len(x) < 3 or np.ptp(x) == 0 or np.ptp(z) == 0:
+        return None
+    gx = np.linspace(x.min(), x.max(), nx)
+    gz = np.linspace(z.min(), z.max(), nz)
+    X, Z = np.meshgrid(gx, gz)
+    sc = np.ptp(x) / max(np.ptp(z), 1e-9)   # derinliği x ile kıyaslanabilir yap
+    pts = np.column_stack([x, z * sc])
+    vals = np.log10(v) if log else v
+    try:
+        G = griddata(pts, vals, (X, Z * sc), method="linear")
+        Gn = griddata(pts, vals, (X, Z * sc), method="nearest")
+        G = np.where(np.isfinite(G), G, Gn)
+        hull = ConvexHull(pts)
+        poly = [[float(x[i]), float(z[i])] for i in hull.vertices]
+    except Exception:
+        return None
+    return {"x0": float(gx[0]), "x1": float(gx[-1]), "z0": float(gz[0]), "z1": float(gz[-1]),
+            "nx": nx, "nz": nz, "clip": poly,
+            "log10": [round(float(t), 5) for t in G.ravel()]}
+
+
+def _smooth_blocks(m: dict, vals, xr=None, nx=360, nz=140, log=True):
+    """Katmanlı blok modelinden pürüzsüz ızgara (ayrılabilir doğrusal enterpolasyon).
+
+    1) her katmanda blok merkezleri arasında x boyunca enterpolasyon,
+       kenarlarda sabit uzatma (model ilk-son elektroda kadar tam genişlik);
+    2) katman merkezleri arasında derinlik boyunca enterpolasyon.
+    Dışbükey örtü / en yakın komşu kaynaklı kenar bozuklukları oluşmaz.
+    """
+    x0, x1 = np.asarray(m["x0"], float), np.asarray(m["x1"], float)
+    z0, z1 = np.asarray(m["z0"], float), np.asarray(m["z1"], float)
+    v = np.asarray(vals, float)
+    v = np.log10(np.maximum(v, 1e-12)) if log else v
+    if xr is None:
+        xr = (float(x0.min()), float(x1.max()))
+    zb = float(z1.max())
+    gx = np.linspace(xr[0], xr[1], nx)
+    gz = np.linspace(0.0, zb, nz)
+    layers = sorted(set(zip(z0.round(9), z1.round(9))))
+    zc, rows = [], []
+    for a, b in layers:
+        s = (np.abs(z0 - a) < 1e-6) & (np.abs(z1 - b) < 1e-6)
+        cx = 0.5 * (x0[s] + x1[s])
+        o = np.argsort(cx)
+        rows.append(np.interp(gx, cx[o], v[s][o]))
+        zc.append(0.5 * (a + b))
+    rows = np.array(rows)
+    zc = np.array(zc)
+    G = np.empty((nz, nx))
+    for i in range(nx):
+        G[:, i] = np.interp(gz, zc, rows[:, i])
+    return {"x0": float(gx[0]), "x1": float(gx[-1]), "z0": 0.0, "z1": zb, "nx": nx, "nz": nz,
+            "log10": [round(float(t), 5) for t in G.ravel()]}
+
+
+def _model_payload(inv: Inversion):
+    mg = inv.model
+    b = mg.blocks
+    lay = b[:, 0].astype(int)
+    tops = np.concatenate([[0.0], mg.layer_depths[:-1]])
+    out = {"x0": b[:, 3].tolist(), "x1": b[:, 4].tolist(),
+           "z0": tops[lay].tolist(), "z1": mg.layer_depths[lay].tolist(),
+           "layer": lay.tolist(), "nblocks": int(mg.nblocks),
+           "layer_depths": mg.layer_depths.tolist(), "col_edges": mg.col_edges.tolist()}
+    return out
+
+
+def _smooth_model(inv: Inversion, rho, log=True):
+    el = inv.s.electrodes()[:, 0]
+    return _smooth_blocks(_model_payload(inv), rho, xr=(float(el.min()), float(el.max())), log=log)
+
+
+def _apply_mask(s, mask):
+    if not mask:
+        return s
+    keep = np.ones(s.n, bool)
+    keep[np.array(mask, int)] = False
+    for f_ in ("ax", "bx", "mx", "nx", "az", "bz", "mz", "nz", "rho"):
+        setattr(s, f_, getattr(s, f_)[keep])
+    if s.ip is not None:
+        s.ip = s.ip[keep]
+    return s, keep
+
+
+# ---------------------------------------------------------------- statik
+@app.route("/")
+def index():
+    return send_from_directory(WEB, "index.html")
+
+
+@app.route("/<path:p>")
+def static_files(p):
+    return send_from_directory(WEB, p)
+
+
+# ---------------------------------------------------------------- dosya gezgini
+@app.get("/api/drives")
+def drives():
+    out = []
+    if os.name == "nt":
+        for d in string.ascii_uppercase:
+            if os.path.exists(f"{d}:\\"):
+                out.append(f"{d}:\\")
+    else:
+        out = ["/"]
+    return jsonify({"drives": out, "default": DEFAULT_DIR,
+                    "home": os.path.expanduser("~")})
+
+
+@app.post("/api/pickdir")
+def pickdir():
+    """Windows'un yerel klasör seçme penceresini açar (sunucu yerelde çalışır)."""
+    start = (request.json or {}).get("start") or DEFAULT_DIR
+    result = {}
+
+    def run():
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+            root = tk.Tk()
+            root.withdraw()
+            root.attributes("-topmost", True)
+            p = filedialog.askdirectory(initialdir=start if os.path.isdir(start) else None,
+                                        title="Çalışma klasörünü seçin", parent=root)
+            root.destroy()
+            result["path"] = os.path.normpath(p) if p else None
+        except Exception as e:  # tkinter yoksa
+            result["error"] = str(e)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join()
+    if "error" in result:
+        return jsonify({"error": "Klasör penceresi açılamadı: " + result["error"]}), 500
+    return jsonify({"path": result.get("path")})
+
+
+@app.get("/api/browse")
+def browse():
+    path = request.args.get("path") or DEFAULT_DIR
+    path = os.path.abspath(path)
+    if not os.path.isdir(path):
+        return jsonify({"error": f"Klasör bulunamadı: {path}"}), 404
+    dirs, files = [], []
+    try:
+        with os.scandir(path) as it:
+            for e in it:
+                try:
+                    if e.is_dir():
+                        if not e.name.startswith((".", "$")):
+                            dirs.append({"name": e.name})
+                    elif e.name.lower().endswith(DATA_EXT):
+                        st = e.stat()
+                        files.append({"name": e.name, "size": st.st_size, "mtime": st.st_mtime,
+                                      **_quick_header(e.path)})
+                except OSError:
+                    pass
+    except PermissionError:
+        return jsonify({"error": "Erişim izni yok"}), 403
+    dirs.sort(key=lambda d: d["name"].lower())
+    files.sort(key=lambda f: f["name"].lower())
+    parent = os.path.dirname(path) if os.path.dirname(path) != path else None
+    return jsonify({"path": path, "parent": parent, "dirs": dirs, "files": files, "sep": os.sep})
+
+
+@app.post("/api/load")
+def load():
+    path = request.json.get("path")
+    try:
+        s = read_dat(path)
+    except Exception as e:
+        return jsonify({"error": f"Okunamadı: {e}"}), 400
+    p = _survey_payload(s)
+    p["pseudo"] = _grid_pseudo(p["x"], p["depth"], p["rho"])
+    if s.ip is not None and np.all(s.ip > 0):
+        p["pseudo_ip"] = _grid_pseudo(p["x"], p["depth"], s.ip)
+    elif s.ip is not None:
+        p["pseudo_ip"] = None
+    p["path"] = path
+    p["name"] = os.path.basename(path)
+    return jsonify(p)
+
+
+# ---------------------------------------------------------------- ters çözüm
+def _run_job(jid: str, path: str, opts: dict, mask: list):
+    job = JOBS[jid]
+    try:
+        s = read_dat(path)
+        keep = np.ones(s.n, bool)
+        if mask:
+            s, keep = _apply_mask(s, mask)
+        valid = {f.name for f in fields(InvOptions)}
+        o = InvOptions(**{k: v for k, v in opts.items() if k in valid and v is not None and v != ""})
+        job["status"] = "kuruluyor"
+        t0 = time.time()
+        inv = Inversion(s, o)
+        job["inv"] = inv
+        job["model"] = _model_payload(inv)
+        job["mesh"] = {"nodes": int(inv.fwd.mesh.n), "nx": int(inv.fwd.mesh.nx), "nz": int(inv.fwd.mesh.nz),
+                       "k": len(inv.fwd.k), "setup": round(time.time() - t0, 3)}
+        job["keep"] = np.where(keep)[0].tolist()
+        job["status"] = "çalışıyor"
+
+        def cb(r):
+            job["history"].append({"it": r.it, "rms": r.rms, "lam": r.lam, "time": r.time,
+                                   "step": r.step, "rho": r.rho, "calc": r.rho_calc})
+            job["updated"] = time.time()
+
+        inv.run(cb)
+        sens = inv.sensitivity()
+        job["sens"] = sens.tolist()
+        job["smooth"] = _smooth_model(inv, np.array(job["history"][-1]["rho"]))
+        if s.ip is not None:
+            r = inv.invert_ip(lam=opts.get("ip_damping") or None)
+            if r is not None:
+                mm, calc, rms = r
+                job["ip"] = {"m": mm.tolist(), "calc": calc.tolist(), "rms": rms}
+        job["status"] = "iptal" if inv.cancelled else "bitti"
+    except Exception as e:
+        job["status"] = "hata"
+        job["error"] = f"{e}"
+        job["trace"] = traceback.format_exc()
+
+
+@app.post("/api/invert")
+def invert():
+    js = request.json
+    jid = uuid.uuid4().hex[:10]
+    JOBS[jid] = {"status": "sırada", "history": [], "path": js["path"], "opts": js.get("options", {}),
+                 "created": time.time()}
+    th = threading.Thread(target=_run_job, args=(jid, js["path"], js.get("options", {}), js.get("mask", [])),
+                          daemon=True)
+    th.start()
+    return jsonify({"job": jid})
+
+
+@app.get("/api/job/<jid>")
+def job_status(jid):
+    job = JOBS.get(jid)
+    if not job:
+        return jsonify({"error": "iş yok"}), 404
+    since = int(request.args.get("since", 0))
+    out = {"status": job["status"], "error": job.get("error"), "mesh": job.get("mesh"),
+           "history": job["history"][since:], "n_hist": len(job["history"])}
+    if since == 0 or "model_sent" not in job:
+        out["model"] = job.get("model")
+        out["keep"] = job.get("keep")
+    if job["status"] in ("bitti", "iptal"):
+        out["sens"] = job.get("sens")
+        out["smooth"] = job.get("smooth")
+        out["ip"] = job.get("ip")
+    return jsonify(out)
+
+
+@app.post("/api/grid")
+def grid():
+    js = request.json
+    g = _grid_pseudo(js["x"], js["z"], js["v"], log=js.get("log", True))
+    return jsonify(g)
+
+
+@app.post("/api/smooth")
+def smooth_generic():
+    """Herhangi bir katmanlı blok modeli için pürüzsüz ızgara."""
+    js = request.json
+    xr = js.get("xr")
+    return jsonify(_smooth_blocks(js["model"], js["v"], xr=tuple(xr) if xr else None,
+                                  log=not js.get("linear")))
+
+
+@app.post("/api/job/<jid>/smooth")
+def smooth_iter(jid):
+    """Belirli bir iterasyonun yumuşatılmış model ızgarası."""
+    job = JOBS.get(jid)
+    if not job or not job.get("inv"):
+        return jsonify({"error": "iş yok"}), 404
+    js = request.json
+    vals = np.asarray(js["v"], float)
+    return jsonify(_smooth_model(job["inv"], vals, log=not js.get("linear")))
+
+
+@app.post("/api/job/<jid>/cancel")
+def cancel(jid):
+    job = JOBS.get(jid)
+    if job and job.get("inv"):
+        job["inv"].cancelled = True
+    return jsonify({"ok": True})
+
+
+@app.get("/api/job/<jid>/export")
+def export(jid):
+    job = JOBS.get(jid)
+    if not job or not job["history"]:
+        return jsonify({"error": "sonuç yok"}), 404
+    fmt = request.args.get("fmt", "xyz")
+    it = int(request.args.get("it", len(job["history"]) - 1))
+    h = job["history"][it]
+    inv = job["inv"]
+    m = job["model"]
+    name = os.path.splitext(os.path.basename(job["path"]))[0]
+    buf = io.StringIO()
+    if fmt == "xyz":
+        buf.write("x\tderinlik\tozdirenc_ohmm\n")
+        for i in range(m["nblocks"]):
+            buf.write(f"{0.5 * (m['x0'][i] + m['x1'][i]):.4f}\t{0.5 * (m['z0'][i] + m['z1'][i]):.4f}\t{h['rho'][i]:.4f}\n")
+        fn = f"{name}_model_it{it}.xyz"
+    elif fmt == "blocks":
+        buf.write("x_sol,x_sag,z_ust,z_alt,ozdirenc_ohmm,duyarlilik\n")
+        sens = job.get("sens") or [0] * m["nblocks"]
+        for i in range(m["nblocks"]):
+            buf.write(f"{m['x0'][i]:.4f},{m['x1'][i]:.4f},{m['z0'][i]:.4f},{m['z1'][i]:.4f},{h['rho'][i]:.4f},{sens[i]:.5f}\n")
+        fn = f"{name}_bloklar_it{it}.csv"
+    elif fmt == "data":
+        s = inv.s
+        dd = median_depth(s)
+        mid = s.midpoints()
+        buf.write("A,B,M,N,x_orta,derinlik,olculen,hesaplanan,fark_yuzde\n")
+        for i in range(s.n):
+            e = (s.rho[i] - h["calc"][i]) / s.rho[i] * 100
+            buf.write(f"{s.ax[i]},{s.bx[i]},{s.mx[i]},{s.nx[i]},{mid[i]:.4f},{dd[i]:.4f},{s.rho[i]:.5g},{h['calc'][i]:.5g},{e:.3f}\n")
+        fn = f"{name}_veri_it{it}.csv"
+    else:
+        return jsonify({"error": "bilinmeyen format"}), 400
+    return Response(buf.getvalue(), mimetype="text/plain",
+                    headers={"Content-Disposition": f'attachment; filename="{fn}"'})
+
+
+@app.post("/api/save")
+def save_to_disk():
+    """Sonucu veri dosyasının yanına kaydeder."""
+    js = request.json
+    job = JOBS.get(js["job"])
+    if not job:
+        return jsonify({"error": "iş yok"}), 404
+    base = os.path.splitext(job["path"])[0]
+    out = []
+    for fmt, ext in (("xyz", "_model.xyz"), ("data", "_veri.csv")):
+        with app.test_request_context(f"/api/job/{js['job']}/export?fmt={fmt}"):
+            r = export(js["job"])
+            p = base + "_elris2d" + ext
+            with open(p, "w", encoding="utf-8") as fh:
+                fh.write(r.get_data(as_text=True))
+            out.append(p)
+    return jsonify({"saved": out})
+
+
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+    global DEFAULT_DIR
+    ap = argparse.ArgumentParser(prog="elris2d-web", description="ELRIS2D_Web – 2B özdirenç/IP ters çözüm arayüzü")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)), help="sunucu portu (8765)")
+    ap.add_argument("--dir", help="dosya gezgininin ilk açılacağı klasör")
+    ap.add_argument("--no-browser", action="store_true", help="tarayıcıyı otomatik açma")
+    ap.add_argument("--version", action="version", version=f"ELRIS2D_Web {__version__}")
+    a = ap.parse_args(argv)
+    if a.dir:
+        DEFAULT_DIR = os.path.abspath(a.dir)
+    url = f"http://127.0.0.1:{a.port}"
+    print(f"ELRIS2D_Web {__version__} arayüzü: {url}   (kapatmak için Ctrl+C)")
+    if not a.no_browser:
+        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+    # yalnızca yerel bilgisayardan erişilir (127.0.0.1)
+    app.run(host="127.0.0.1", port=a.port, debug=False, threaded=True)
+
+
+if __name__ == "__main__":
+    main()
