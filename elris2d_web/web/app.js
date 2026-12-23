@@ -25,7 +25,7 @@ const PRESETS = {
     constraint: "perturbation", data_norm: "L2", model_norm: "L2", jacobian: "quasi", conv_rel: 5 },
 };
 const GRID_DEFAULTS = { first_layer_factor: 0.5, layer_factor: 1.1, depth_factor: 1.0, nodes_per_spacing: 4, half_width: false,
-  rho_min: "", rho_max: "", l1_cutoff: 0.05, l1_cutoff_model: 0.02, max_block_ratio: 10, trapezoid: false };
+  rho_min: "", rho_max: "", l1_cutoff: 0.05, l1_cutoff_model: 0.02, max_block_ratio: 10, trapezoid: false, cell_kind: "rect" };
 
 const S = {
   dir: null, entries: [], cur: -1, loadedPath: null,
@@ -277,26 +277,37 @@ function writeOpts(o) {
     else el.value = o[k] === null || o[k] === undefined ? "" : o[k];
   });
 }
+// yalnız dikdörtgen bloklara özgü ayarlar diğer hücre tiplerinde soluk
+function syncCellKind() {
+  const rect = $("[data-opt=cell_kind]").value === "rect";
+  $$(".rect-only").forEach((s) => s.classList.toggle("off", !rect));
+}
 function setPreset(name) {
   writeOpts(PRESETS[name]);
   $$(".presets button").forEach((b) => b.classList.toggle("on", b.dataset.preset === name));
   LS.set("preset", name); LS.set("opts", readOpts());
 }
+function numOrNull(sel) { const v = $(sel).value; return v === "" || !isFinite(+v) ? null : +v; }
 function viewOpts() {
   return {
     cmap: $("#cmap").value, cmapRev: $("#cmapRev").checked, ncol: Math.max(2, +$("#ncolors").value || 17),
-    vmin: $("#vmin").value === "" ? null : +$("#vmin").value, vmax: $("#vmax").value === "" ? null : +$("#vmax").value,
+    vmin: numOrNull("#vmin"), vmax: numOrNull("#vmax"),
+    dvmin: numOrNull("#dvmin"), dvmax: numOrNull("#dvmax"), sameScale: $("#sameScale").checked,
     mview: $("#mview").value, sens: +$("#sensMask").value, points: $("#showPoints").checked,
     elec: $("#showElec").checked, trueScale: $("#trueScale").checked, cutCorners: $("#cutCorners").checked,
     contours: $("#contours").checked, contourLabels: $("#contourLabels").checked,
     contourEvery: Math.max(1, +$("#contourEvery").value || 1),
   };
 }
-const VIEW_IDS = ["cmap", "cmapRev", "ncolors", "vmin", "vmax", "mview", "sensMask", "showPoints", "showElec", "trueScale", "trimPct", "cutCorners",
+const VIEW_IDS = ["cmap", "cmapRev", "ncolors", "vmin", "vmax", "dvmin", "dvmax", "sameScale", "mview", "sensMask", "showPoints", "showElec", "trueScale", "trimPct", "cutCorners",
   "contours", "contourLabels", "contourEvery"];
 function syncRevBtn() {
   $("#btnRevCmap").classList.toggle("on", $("#cmapRev").checked);
   $("#btnContours").classList.toggle("on", $("#contours").checked);
+  const same = $("#sameScale").checked;
+  $("#dataScaleRow").classList.toggle("disabled", same);
+  $("#dvmin").disabled = $("#dvmax").disabled = same;
+  $("#modelScaleLbl").textContent = same ? "Ortak ölçek (Ω·m)" : "Model ölçeği (Ω·m)";
 }
 function saveView() { const v = {}; VIEW_IDS.forEach((id) => { const e = $("#" + id); v[id] = e.type === "checkbox" ? e.checked : e.value; }); LS.set("view", v); }
 function loadView() { const v = LS.get("view", {}); VIEW_IDS.forEach((id) => { if (id in v) { const e = $("#" + id); if (e.type === "checkbox") e.checked = v[id]; else e.value = v[id]; } }); }
@@ -374,6 +385,7 @@ function finishRun() {
 async function stopInversion() { if (S.job && S.running) { await api(`/api/job/${S.job}/cancel`, {}); log("Durdurma istendi…", "w"); } }
 
 function prepModel(m) {
+  if (m.polys) return prepPolyModel(m);
   // genel katman yapısı: z0'a göre grupla, x'e göre sırala
   const byZ = new Map();
   for (let i = 0; i < m.nblocks; i++) {
@@ -385,9 +397,49 @@ function prepModel(m) {
   for (const L of layers) { L.idx.sort((a, b) => m.x0[a] - m.x0[b]); L.x1 = L.idx.map((i) => m.x1[i]); }
   return { ...m, nb: m.nblocks, layers, nl: layers.length, zb: layers[layers.length - 1].z1 };
 }
+// Voronoi / üçgen hücreler: çokgenleri bir arama ızgarasına tara (hücre bulma O(1))
+function prepPolyModel(m) {
+  const [x0, x1, zb] = m.box, NX = 1000, NZ = 500;
+  const lut = new Int32Array(NX * NZ).fill(-1);
+  const dx = (x1 - x0) / NX, dz = zb / NZ;
+  m.polys.forEach((p, c) => {
+    const n = p.length / 2;
+    let zmin = Infinity, zmax = -Infinity;
+    for (let k = 0; k < n; k++) { zmin = Math.min(zmin, p[2 * k + 1]); zmax = Math.max(zmax, p[2 * k + 1]); }
+    const j0 = Math.max(0, Math.floor(zmin / dz - 0.5)), j1 = Math.min(NZ - 1, Math.ceil(zmax / dz));
+    for (let j = j0; j <= j1; j++) {
+      const z = (j + 0.5) * dz, xs = [];
+      for (let k = 0; k < n; k++) {
+        const ax = p[2 * k], az = p[2 * k + 1], bx = p[(2 * k + 2) % p.length], bz = p[(2 * k + 3) % p.length];
+        if ((az <= z && bz > z) || (bz <= z && az > z)) xs.push(ax + (z - az) / (bz - az) * (bx - ax));
+      }
+      xs.sort((a, b) => a - b);
+      for (let q = 0; q + 1 < xs.length; q += 2) {
+        const i0 = Math.max(0, Math.ceil((xs[q] - x0) / dx - 0.5)), i1 = Math.min(NX - 1, Math.floor((xs[q + 1] - x0) / dx - 0.5));
+        for (let i = i0; i <= i1; i++) lut[j * NX + i] = c;
+      }
+    }
+  });
+  // sınırda kalan boş pikseller: satırdaki komşudan
+  for (let j = 0; j < NZ; j++) {
+    let last = -1;
+    for (let i = 0; i < NX; i++) { const v = lut[j * NX + i]; if (v >= 0) last = v; else if (last >= 0) lut[j * NX + i] = last; }
+    last = -1;
+    for (let i = NX - 1; i >= 0; i--) { const v = lut[j * NX + i]; if (v >= 0) last = v; else if (last >= 0) lut[j * NX + i] = last; }
+  }
+  return { ...m, nb: m.nblocks, nl: m.layer_depths.length, zb, lut, NX, NZ };
+}
+const CELL_NAMES = { voronoi: "Voronoi hücresi", triangle: "üçgen hücre" };
+
 // (x, derinlik) -> blok; katman kenarlarının dışında en yakın kenar bloğu (model kenarlara uzar)
 function blockAt(m, x, depth) {
   if (depth < 0 || depth > m.zb) return -1;
+  if (m.lut) {
+    const [x0, x1] = m.box;
+    const i = Math.min(m.NX - 1, Math.max(0, Math.floor((x - x0) / (x1 - x0) * m.NX)));
+    const j = Math.min(m.NZ - 1, Math.max(0, Math.floor(depth / m.zb * m.NZ)));
+    return m.lut[j * m.NX + i];
+  }
   let lo = 0, hi = m.nl - 1;
   while (lo < hi) { const mid = (lo + hi) >> 1; if (m.layers[mid].z1 < depth) lo = mid + 1; else hi = mid; }
   const L = m.layers[lo], a = L.x1;
@@ -415,7 +467,7 @@ function trimBad() {
 }
 
 // ============================================================ çizim altyapısı
-const PAD = { l: 58, r: 14, t: 6, b: 20 };
+const PAD = { l: 58, r: 96, t: 6, b: 20 };   // sağda dikey renk çubuğu için yer
 function setupCanvas(cv) {
   const dpr = window.devicePixelRatio || 1;
   const w = cv.clientWidth, h = cv.clientHeight;
@@ -465,14 +517,20 @@ function axes(F, ylabel, elevMode) {
   ctx.save(); ctx.translate(12, F.y0 + F.ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
   ctx.fillText(ylabel, 0, 0); ctx.restore();
 }
-function colorScale(vo) {
-  // ortak log ölçek
-  let lo = vo.vmin, hi = vo.vmax;
+// which: "data" (ölçülen + hesaplanan yapma kesitler), "model" ya da "all" (ortak ölçek)
+function colorScale(vo, which = "all") {
+  let lo = which === "data" ? vo.dvmin : vo.vmin, hi = which === "data" ? vo.dvmax : vo.vmax;
   if (lo === null || hi === null) {
     const vals = [];
-    if (S.data) for (let i = 0; i < S.data.n; i++) if (!S.mask.has(i)) vals.push(S.data.rho[i]);
-    const h = S.hist[S.iter]; if (h && S.model) vals.push(...h.rho);
+    const h = S.hist[S.iter];
+    const useData = which !== "model" || !(h && S.model);   // model yoksa veriye göre
+    if (useData && S.data) {
+      for (let i = 0; i < S.data.n; i++) if (!S.mask.has(i)) vals.push(S.data.rho[i]);
+      if (which === "data" && h && h.calc) vals.push(...h.calc);
+    }
+    if (which !== "data" && h && S.model) vals.push(...h.rho);
     const lv = vals.filter((v) => v > 0).map(Math.log10).sort((a, b) => a - b);
+    if (!lv.length) lv.push(0, 3);
     const q = (p) => lv[Math.min(lv.length - 1, Math.max(0, Math.round(p * (lv.length - 1))))];
     if (lo === null) lo = Math.pow(10, q(0.01));
     if (hi === null) hi = Math.pow(10, q(0.99));
@@ -666,11 +724,12 @@ async function getGrid(key, x, z, v, log = true) {
 let drawSeq = 0;
 async function drawAll() {
   const seq = ++drawSeq;
-  if (!S.data) { ["#pMeas", "#pCalc", "#pModel"].forEach((id) => setupCanvas($(id + " canvas"))); drawLegend(null); drawRMS(); drawHist(); return; }
+  if (!S.data) { ["#pMeas", "#pCalc", "#pModel"].forEach((id) => setupCanvas($(id + " canvas"))); drawRMS(); drawHist(); return; }
   const vo = viewOpts();
   const dtype = document.querySelector("input[name=dtype]:checked").value;
   const mtype = document.querySelector("input[name=mtype]:checked").value;
-  const sc = colorScale(vo);
+  const scM = colorScale(vo, vo.sameScale ? "all" : "model");
+  const scD = vo.sameScale ? scM : colorScale(vo, "data");
   S.trueScale = vo.trueScale ? sharedTrueScale() : null;
   // IP ölçeği
   let scIP = null;
@@ -680,12 +739,12 @@ async function drawAll() {
     const sorted = vals.slice().sort((a, b) => a - b);
     scIP = linScale(Math.max(0, sorted[Math.floor(0.01 * (sorted.length - 1))]), sorted[Math.floor(0.99 * (sorted.length - 1))] || 1, vo.cmap, vo.ncol, vo.cmapRev);
   }
-  await drawMeasured(seq, vo, dtype === "ip" ? scIP : sc, dtype);
+  const dSc = dtype === "ip" ? scIP : scD, mSc = mtype === "ip" && S.ip ? scIP : scM;
+  await drawMeasured(seq, vo, dSc, dtype);
   if (seq !== drawSeq) return;
-  await drawCalc(seq, vo, sc);
+  await drawCalc(seq, vo, scD);
   if (seq !== drawSeq) return;
-  await drawModel(seq, vo, mtype === "ip" && S.ip ? scIP : sc, mtype);
-  drawLegend(dtype === "ip" || (mtype === "ip" && S.ip) ? scIP : sc, scIP && (dtype === "ip" || mtype === "ip") ? S.data.ip_unit : "Ω·m");
+  await drawModel(seq, vo, mSc, mtype);
   drawRMS(); drawHist();
 }
 
@@ -702,6 +761,7 @@ async function drawMeasured(seq, vo, sc, dtype) {
   if (g) paint(F, (x, z) => sampleGrid(g, x, z), sc, null, hullPoly(g));
   if (g && vo.contours) drawContours(F, (x, z) => sampleGrid(g, x, z), sc, hullPoly(g), vo);
   axes(F, "Yapma derinlik", false);
+  if (g) drawColorbar(F, sc, cbTitle(sc, true));
   if (vo.points) drawPoints(F, d, true);
   if (vo.elec) drawElectrodes(F, d.electrodes, 0);
   cv._kind = "meas";
@@ -755,6 +815,7 @@ async function drawCalc(seq, vo, sc) {
   if (g) paint(F, (x, z) => sampleGrid(g, x, z), scale, null, hullPoly(g));
   if (g && vo.contours) drawContours(F, (x, z) => sampleGrid(g, x, z), scale, hullPoly(g), vo);
   axes(F, "Yapma derinlik");
+  drawColorbar(F, scale, misfit ? "Fark (%)" : cbTitle(scale, true));
   if (vo.points) drawPoints(F, d, false);
   if (vo.elec) drawElectrodes(F, d.electrodes, 0);
   $("#calcInfo").textContent = `iterasyon ${h.it} · RMS ${fmtRms(h.rms)}` + (misfit ? ` · renk: % fark (±${scale.L1})` : "");
@@ -821,7 +882,8 @@ async function drawModel(seq, vo, sc, mtype) {
     const key = `${resKey()}:model:${isIP ? "ip" : "rho"}:${h.ip || !isIP ? S.iter : "son"}`;
     let g = S.gridCache.get(key);
     if (g === undefined) {
-      g = await api("/api/smooth", { model: { x0: m.x0, x1: m.x1, z0: m.z0, z1: m.z1 }, v: vals, xr, linear: !!isIP }).catch(() => null);
+      const mm = m.lut ? { kind: m.kind, cx: m.cx, cz: m.cz, box: m.box, polys: m.polys } : { x0: m.x0, x1: m.x1, z0: m.z0, z1: m.z1 };
+      g = await api("/api/smooth", { model: mm, v: vals, xr, linear: !!isIP }).catch(() => null);
       S.gridCache.set(key, g);
     }
     if (seq !== drawSeq) return;
@@ -839,8 +901,10 @@ async function drawModel(seq, vo, sc, mtype) {
   for (let i = 0; i <= N; i++) { const z = zb * i / N, x = xrr(z); clip.push([x, top(x) + sgn * z]); }
   for (let i = N; i >= 0; i--) { const z = zb * i / N, x = xl(z); clip.push([x, top(x) + sgn * z]); }
   paint(F, fn, sc, alphaFn, clip);
+  if (m.lut && vo.mview === "blocks") drawCellEdges(F, m, clip, tf ? (x, z) => tf(x) - z : (x, z) => z);
   if (vo.contours) drawContours(F, fn, sc, clip, vo);
   axes(F, tf ? "Kot (m)" : "Derinlik (m)");
+  drawColorbar(F, sc, cbTitle(sc, false));
   if (vo.elec) drawElectrodes(F, d.electrodes, 0, tf || null);
   if (tf) { // yüzey çizgisi
     const { ctx } = F; ctx.strokeStyle = css("--fg2"); ctx.lineWidth = 1; ctx.beginPath();
@@ -848,28 +912,54 @@ async function drawModel(seq, vo, sc, mtype) {
     ctx.stroke();
   }
   $("#iterLabel").textContent = `${h.it} / ${S.hist[S.hist.length - 1].it}`;
-  $("#modelInfo").textContent = (isIP ? `IP` + (S.ip && isFinite(S.ip.rms) ? ` · RMS ${S.ip.rms.toFixed(3)}` : "") : `iterasyon ${h.it} · RMS ${fmtRms(h.rms)} · ${m.nb} blok · ${m.nl} katman`);
+  $("#modelInfo").textContent = (isIP ? `IP` + (S.ip && isFinite(S.ip.rms) ? ` · RMS ${S.ip.rms.toFixed(3)}` : "")
+    : `iterasyon ${h.it} · RMS ${fmtRms(h.rms)} · ` + (m.lut ? `${m.nb} ${CELL_NAMES[m.kind] || "hücre"}` : `${m.nb} blok · ${m.nl} katman`));
   cv._kind = "model"; cv._depthOf = depthOf; cv._vals = vals; cv._isIP = isIP;
 }
 
-function drawLegend(sc, unit = "Ω·m") {
-  const cv = $("#legendCanvas");
-  const { ctx, w, h } = setupCanvas(cv);
+// çokgen hücre sınırları (Bloklar görünümünde), model kırpma alanı içinde
+function drawCellEdges(F, m, clip, yOf) {
+  const { ctx } = F;
+  ctx.save();
+  ctx.beginPath();
+  clip.forEach(([x, y], i) => (i ? ctx.lineTo(F.X(x), F.Y(y)) : ctx.moveTo(F.X(x), F.Y(y))));
+  ctx.closePath(); ctx.clip();
+  ctx.strokeStyle = "rgba(0,0,0,0.28)"; ctx.lineWidth = 0.6; ctx.beginPath();
+  for (const p of m.polys) {
+    for (let k = 0; k < p.length; k += 2) {
+      const px = F.X(p[k]), py = F.Y(yOf(p[k], p[k + 1]));
+      k ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+    }
+    ctx.closePath();
+  }
+  ctx.stroke(); ctx.restore();
+}
+
+// kesitin sağında dikey renk çubuğu (düşük değer altta)
+function drawColorbar(F, sc, title) {
   if (!sc) return;
-  const x0 = PAD.l + 120, x1 = w - PAD.r - 20, bw = (x1 - x0) / sc.ncol;
-  ctx.font = "11px Segoe UI"; ctx.fillStyle = css("--fg2"); ctx.textBaseline = "middle"; ctx.textAlign = "left";
-  ctx.fillText(sc.log ? `Özdirenç (${unit})` : `Yüklenebilirlik (${unit})`, PAD.l, 14);
+  const { ctx, w, h } = F;
+  const bx = w - PAD.r + 16, bw = 13;
+  const y0 = PAD.t + 2, y1 = h - PAD.b, bh = (y1 - y0) / sc.ncol;
+  if (y1 - y0 < 20) return;
   for (let i = 0; i < sc.ncol; i++) {
     const c = sc.lut[i]; ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
-    ctx.fillRect(x0 + i * bw, 6, Math.ceil(bw), 14);
+    ctx.fillRect(bx, y1 - (i + 1) * bh, bw, Math.ceil(bh) + (i ? 0.5 : 0));
   }
-  ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillStyle = css("--fg");
-  const every = Math.max(1, Math.ceil(sc.ncol / Math.max(2, (x1 - x0) / 48)));
+  ctx.strokeStyle = css("--line"); ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, y0 + 0.5, bw - 1, y1 - y0 - 1);
+  ctx.font = "10px Segoe UI"; ctx.fillStyle = css("--fg"); ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  const every = Math.max(1, Math.ceil(sc.ncol / Math.max(2, (y1 - y0) / 15)));
   for (let i = 0; i <= sc.ncol; i += every) {
-    const v = sc.L0 + i / sc.ncol * (sc.L1 - sc.L0);
-    ctx.fillText(fmtNum(sc.log ? Math.pow(10, v) : v), x0 + i * bw, 24);
+    const v = sc.L0 + i / sc.ncol * (sc.L1 - sc.L0), y = y1 - i * bh;
+    ctx.fillRect(bx + bw, Math.round(y), 3, 1);
+    ctx.fillText(fmtNum(sc.log ? Math.pow(10, v) : v), bx + bw + 5, y);
   }
+  ctx.save(); ctx.translate(w - 7, (y0 + y1) / 2); ctx.rotate(-Math.PI / 2);
+  ctx.textAlign = "center"; ctx.fillStyle = css("--fg2"); ctx.font = "11px Segoe UI";
+  ctx.fillText(title, 0, 0, y1 - y0); ctx.restore();
 }
+const cbTitle = (sc, data) => sc.log ? (data ? "Görünür özdirenç (Ω·m)" : "Özdirenç (Ω·m)")
+  : `${data ? "Görünür y" : "Y"}üklenebilirlik (${S.data.ip_unit || ""})`;
 
 function fmtRms(v) { return v === null || v === undefined || !isFinite(v) ? "–" : v.toFixed(2) + " %"; }
 function drawRMS() {
@@ -1012,8 +1102,8 @@ function exportAs(fmt) {
   const a = document.createElement("a"); a.href = `/api/job/${S.job}/export?fmt=${fmt}&it=${S.iter}`; a.click();
 }
 function exportPNG() {
-  const cvs = ["#pMeas", "#pCalc", "#pModel"].map((id) => $(id + " canvas")).concat([$("#legendCanvas")]);
-  const titles = ["Ölçülen görünür özdirenç yapma kesiti", "Hesaplanan görünür özdirenç yapma kesiti", "Ters çözüm modeli", ""];
+  const cvs = ["#pMeas", "#pCalc", "#pModel"].map((id) => $(id + " canvas"));
+  const titles = ["Ölçülen görünür özdirenç yapma kesiti", "Hesaplanan görünür özdirenç yapma kesiti", "Ters çözüm modeli"];
   const W = Math.max(...cvs.map((c) => c.width)), dpr = window.devicePixelRatio || 1, th = 22 * dpr;
   const H = cvs.reduce((s, c, i) => s + c.height + (titles[i] ? th : 0), 0) + th;
   const out = document.createElement("canvas"); out.width = W; out.height = H;
@@ -1091,7 +1181,18 @@ function bind() {
 
   $$(".presets button[data-preset]").forEach((b) => (b.onclick = () => setPreset(b.dataset.preset)));
   $$("[data-opt]").forEach((el) => el.addEventListener("change", () => { LS.set("opts", readOpts()); $$(".presets button").forEach((b) => b.classList.remove("on")); }));
-  $("#btnDefaults").onclick = () => { writeOpts(GRID_DEFAULTS); setPreset("standard"); };
+  $("#btnDefaults").onclick = () => { writeOpts(GRID_DEFAULTS); setPreset("standard"); syncCellKind(); };
+  // ayar sekmeleri (son seçilen hatırlanır)
+  const showTab = (t) => {
+    if (!$(`.set-page[data-page="${t}"]`)) t = "inv";
+    $$(".set-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+    $$(".set-page").forEach((p) => p.classList.toggle("on", p.dataset.page === t));
+    LS.set("setTab", t);
+  };
+  $$(".set-tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
+  showTab(LS.get("setTab", "inv"));
+  $("[data-opt=cell_kind]").addEventListener("change", syncCellKind);
+  syncCellKind();
   VIEW_IDS.forEach((id) => $("#" + id).addEventListener(id === "sensMask" ? "input" : "change", () => { saveView(); syncRevBtn(); redraw(); }));
   // renk ölçeğini ters çevir: model panelindeki düğme ayarlardaki kutuyla eşli
   $("#btnRevCmap").onclick = () => { const c = $("#cmapRev"); c.checked = !c.checked; c.dispatchEvent(new Event("change")); };

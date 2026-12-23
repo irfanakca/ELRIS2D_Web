@@ -102,7 +102,6 @@
           </div>
           <canvas></canvas>
         </div>
-        <div id="legend"><canvas id="legendCanvas"></canvas></div>
       </div>
       <div id="bottomStrip">
         <div class="mini"><div class="mtitle">RMS hata (%)</div><canvas id="rmsChart"></canvas></div>
@@ -114,6 +113,14 @@
 
     <!-- SAĞ: AYARLAR -->
     <aside id="settings">
+      <nav class="set-tabs" role="tablist">
+        <button data-tab="inv" class="g-inv" role="tab" title="Ters çözüm parametreleri ve hazır ayarlar">⚙ Ters çözüm</button>
+        <button data-tab="grid" class="g-grid" role="tab" title="Model hücreleri ve FEM ağı">▦ Model</button>
+        <button data-tab="view" class="g-view" role="tab" title="Renkler, ölçekler, kontur ve gösterim">◐ Görünüm</button>
+      </nav>
+      <div class="set-body">
+      <!-- ===================== TERS ÇÖZÜM ===================== -->
+      <div class="set-page g-inv" data-page="inv">
       <div class="set-sec">
         <h4>Hazır ayarlar</h4>
         <div class="presets">
@@ -123,13 +130,16 @@
           <button data-preset="fast" title="Quasi-Newton Jacobian, en hızlı">Hızlı</button>        </div>
       </div>
       <div class="set-sec">
-        <h4>Ters çözüm</h4>
+        <h4>Sönüm ve düzgünlük</h4>
         <label>İterasyon sayısı <input type="number" data-opt="max_iter" min="1" max="30" step="1"></label>
         <label>Başlangıç sönüm (λ₀) <input type="number" data-opt="damping0" step="0.01" min="0.001"></label>
         <label>En küçük sönüm <input type="number" data-opt="damping_min" step="0.005" min="0.0001"></label>
         <label>Sönüm azalma çarpanı <input type="number" data-opt="damping_decay" step="0.05" min="0.05" max="1"></label>
         <label>Derinlikle sönüm artışı <input type="number" data-opt="depth_damping" step="0.01" min="1" max="2"></label>
         <label>Düşey / yatay filtre oranı <input type="number" data-opt="vh_ratio" step="0.1" min="0.1" max="10"></label>
+      </div>
+      <div class="set-sec">
+        <h4>Kısıt ve normlar</h4>
         <label>Kısıt
           <select data-opt="constraint">
             <option value="perturbation">Model değişimi (klasik)</option>
@@ -141,6 +151,9 @@
           <select data-opt="model_norm"><option>L2</option><option value="L1">L1 (bloklu)</option></select></label>
         <label class="row2">Robust ε (veri / model)
           <span><input type="number" data-opt="l1_cutoff" step="0.01" min="0.001"> / <input type="number" data-opt="l1_cutoff_model" step="0.01" min="0.001"></span></label>
+      </div>
+      <div class="set-sec">
+        <h4>Çözücü ve yakınsama</h4>
         <label>Jacobian
           <select data-opt="jacobian">
             <option value="full">Her iterasyonda tam (Gauss-Newton)</option>
@@ -150,18 +163,32 @@
         <label class="row2">ρ sınırları
           <span><input type="number" data-opt="rho_min" placeholder="min" step="any"> – <input type="number" data-opt="rho_max" placeholder="maks" step="any"></span></label>
       </div>
+      </div>
+      <!-- ===================== MODEL ===================== -->
+      <div class="set-page g-grid" data-page="grid">
       <div class="set-sec">
-        <h4>Model ızgarası</h4>
-        <label title="İlk katman kalınlığı = çarpan × elektrot aralığı (a). 0.15–1 arası.">İlk katman kalınlığı (× a) <input type="number" data-opt="first_layer_factor" value="0.5" step="0.05" min="0.15" max="1"></label>
-        <label>Katman kalınlık artışı <input type="number" data-opt="layer_factor" step="0.05" min="1" max="2"></label>
+        <h4>Model hücreleri</h4>
+        <label title="Model parametre hücrelerinin şekli. Voronoi ve üçgen hücreler düzensiz yerleşir ve derinlikle büyür. İleri çözüm her durumda aynı FEM ağında yapılır.">Hücre tipi
+          <select data-opt="cell_kind"><option value="rect">Dikdörtgen bloklar</option><option value="voronoi">Voronoi çokgenleri</option><option value="triangle">Üçgenler</option></select></label>
+        <label title="İlk katman kalınlığı = çarpan × elektrot aralığı (a). 0.15–1 arası. Voronoi/üçgende yüzey hücre boyutunu belirler.">İlk katman kalınlığı (× a) <input type="number" data-opt="first_layer_factor" value="0.5" step="0.05" min="0.15" max="1"></label>
+        <label title="Voronoi/üçgende hücre boyutunun derinlikle büyüme hızını belirler">Katman kalınlık artışı <input type="number" data-opt="layer_factor" step="0.05" min="1" max="2"></label>
         <label>Derinlik çarpanı <input type="number" data-opt="depth_factor" step="0.1" min="0.3" max="3"></label>
-        <label>Elektrotlar arası düğüm <input type="number" data-opt="nodes_per_spacing" step="1" min="2" max="8"></label>
         <label>Maks. blok / veri oranı <input type="number" data-opt="max_block_ratio" step="0.5" min="0.5" max="50"></label>
+      </div>
+      <div class="set-sec rect-only">
+        <h4>Dikdörtgen bloklar</h4>
         <label class="chk"><input type="checkbox" data-opt="half_width"> Yarım genişlikte bloklar</label>
         <label class="chk" title="İşaretli değilse model her derinlikte ilk ve son elektroda kadar uzanır"><input type="checkbox" data-opt="trapezoid"> Trapez model (derinlikle daralan)</label>
       </div>
       <div class="set-sec">
-        <h4>Görünüm</h4>
+        <h4>İleri çözüm ağı (FEM)</h4>
+        <label>Elektrotlar arası düğüm <input type="number" data-opt="nodes_per_spacing" step="1" min="2" max="8"></label>
+      </div>
+      </div>
+      <!-- ===================== GÖRÜNÜM ===================== -->
+      <div class="set-page g-view" data-page="view">
+      <div class="set-sec">
+        <h4>Renk ölçeği</h4>
         <label>Renk paleti
           <select id="cmap">
             <option value="classic">Klasik</option>
@@ -174,10 +201,22 @@
           </select></label>
         <label class="chk"><input type="checkbox" id="cmapRev"> Renk ölçeğini ters çevir</label>
         <label>Renk sayısı <input type="number" id="ncolors" value="17" min="4" max="64"></label>
-        <label class="row2">Ölçek (Ω·m)
+        <label class="chk" title="İşaretliyse veri ve model kesitleri tek bir renk ölçeğini paylaşır"><input type="checkbox" id="sameScale"> Veri ve model için ortak ölçek</label>
+        <label class="row2" id="dataScaleRow" title="Ölçülen ve hesaplanan görünür özdirenç kesitleri; boş = otomatik (%1–%99)">Veri ölçeği (Ω·m)
+          <span><input type="number" id="dvmin" placeholder="oto" step="any"> – <input type="number" id="dvmax" placeholder="oto" step="any"></span></label>
+        <label class="row2" title="Model özdirenç kesiti; boş = otomatik (%1–%99)"><span id="modelScaleLbl">Model ölçeği (Ω·m)</span>
           <span><input type="number" id="vmin" placeholder="oto" step="any"> – <input type="number" id="vmax" placeholder="oto" step="any"></span></label>
+      </div>
+      <div class="set-sec">
+        <h4>Model kesiti</h4>
         <label>Model gösterimi
-          <select id="mview"><option value="smooth">Yumuşatılmış</option><option value="blocks">Bloklar</option></select></label>
+          <select id="mview"><option value="smooth">Yumuşatılmış</option><option value="blocks">Bloklar / hücreler</option></select></label>
+        <label>Duyarlılık maskesi <input type="range" id="sensMask" min="0" max="0.2" step="0.005" value="0"></label>
+        <label class="chk" title="Modelin sol-alt ve sağ-alt köşelerinde veri bulunmayan üçgen bölgeleri boş bırak (yapma kesit sınırından biraz geniş)"><input type="checkbox" id="cutCorners" checked> Model alt köşelerini kırp</label>
+        <label class="chk"><input type="checkbox" id="trueScale"> Gerçek ölçek (1:1)</label>
+      </div>
+      <div class="set-sec">
+        <h4>Kontur</h4>
         <label class="chk" title="Veri ve model kesitlerinde renk bandı sınırlarında kontur çizgileri"><input type="checkbox" id="contours"> Kontur çizgileri</label>
         <label class="chk" title="Kontur çizgilerinin üzerine değerlerini yaz"><input type="checkbox" id="contourLabels" checked> Kontur değerlerini göster</label>
         <label>Kontur aralığı
@@ -187,15 +226,17 @@
             <option value="3">Her 3. sınır</option>
             <option value="4">Her 4. sınır</option>
           </select></label>
-        <label>Duyarlılık maskesi <input type="range" id="sensMask" min="0" max="0.2" step="0.005" value="0"></label>
-        <label class="chk"><input type="checkbox" id="showPoints" checked> Veri noktalarını göster</label>
-        <label class="chk"><input type="checkbox" id="showElec" checked> Elektrotları göster</label>
-        <label class="chk"><input type="checkbox" id="trueScale"> Gerçek ölçek (1:1)</label>
-        <label class="chk" title="Modelin sol-alt ve sağ-alt köşelerinde veri bulunmayan üçgen bölgeleri boş bırak (yapma kesit sınırından biraz geniş)"><input type="checkbox" id="cutCorners" checked> Model alt köşelerini kırp</label>
-        <label>Hatalı veri eşiği (%) <input type="number" id="trimPct" value="20" min="1" step="1"></label>
       </div>
       <div class="set-sec">
-        <button id="btnDefaults" class="wide">Varsayılanlara dön</button>
+        <h4>İşaretler ve veri</h4>
+        <label class="chk"><input type="checkbox" id="showPoints" checked> Veri noktalarını göster</label>
+        <label class="chk"><input type="checkbox" id="showElec" checked> Elektrotları göster</label>
+        <label title="'Hataları çıkar' düğmesi bu yüzdeden fazla uyumsuz verileri çıkarır">Hatalı veri eşiği (%) <input type="number" id="trimPct" value="20" min="1" step="1"></label>
+      </div>
+      </div>
+      </div>
+      <div class="set-foot">
+        <button id="btnDefaults" class="wide" title="Ters çözüm ve model ayarlarını varsayılana döndür">Varsayılanlara dön</button>
       </div>
     </aside>
   </div>
