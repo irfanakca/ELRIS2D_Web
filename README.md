@@ -72,8 +72,11 @@ elris2d-web --dir samples
 * Dizilimler: Wenner (α, β, γ), pol-pol, dipol-dipol, pol-dipol (ileri/geri),
   Wenner-Schlumberger, genel dizilim; IP, topografya, uzak elektrot
 * L2 / L1 (robust) veri ve model kısıtları, sönüm takvimi, çizgi araması, quasi-Newton
+* Model hücreleri: dikdörtgen bloklar, Voronoi çokgenleri ya da üçgenler
+  (düzensiz yerleşim, derinlikle büyüyen hücreler; ileri çözüm aynı FEM ağında)
 * Ölçülen / hesaplanan yapma kesitler ve model; gerçek ölçek, duyarlılık maskesi,
-  renk paletleri (ters çevrilebilir)
+  renk paletleri (ters çevrilebilir), veri ve model için ayrı (oto/elle) renk ölçekleri,
+  kesitlerin sağında dikey renk çubukları, değer etiketli kontur çizgileri
 * Veri ayıklama (tıkla/sürükle), hatalı veri çıkarma, XYZ / blok / veri dışa aktarma, PNG
 * Açık / koyu tema, klavye kısayolları
 
