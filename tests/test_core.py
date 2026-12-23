@@ -3,6 +3,7 @@
     pytest -q
 """
 import dataclasses
+import os
 
 import numpy as np
 import pytest
@@ -92,4 +93,32 @@ def test_server_endpoints(survey, tmp_path):
     assert [f["name"] for f in r["files"]] == ["a.dat"]
     d = c.post("/api/load", json={"path": str(tmp_path / "a.dat")}).get_json()
     assert d["n"] == survey.n
+    assert d["saved"] is None
     assert c.get("/").status_code == 200
+
+
+def test_result_save_and_reload(tmp_path):
+    """Biten ters çözüm <ad>.elris2d.json olarak kaydedilir ve dosya açılınca geri yüklenir."""
+    import time
+    from elris2d_web import server
+    p = tmp_path / "b.dat"
+    write_wenner(p, n_el=16, a_max=4)
+    c = server.app.test_client()
+    jid = c.post("/api/invert", json={"path": str(p), "options": {"max_iter": 2}, "mask": [0]}).get_json()["job"]
+    for _ in range(600):
+        r = c.get(f"/api/job/{jid}").get_json()
+        if r["status"] in ("bitti", "iptal", "hata"):
+            break
+        time.sleep(0.05)
+    assert r["status"] == "bitti", r.get("error")
+    assert r["file"] and os.path.isfile(r["file"])
+    files = c.get("/api/browse?path=" + str(tmp_path)).get_json()["files"]
+    assert files[0]["has_result"] is True
+    d = c.post("/api/load", json={"path": str(p)}).get_json()
+    sv = d["saved"]
+    assert sv and sv["mask"] == [0] and not sv["stale"]
+    j = c.get(f"/api/job/{sv['job']}?since=0").get_json()
+    assert len(j["history"]) == len(r["history"]) > 1
+    assert j["model"]["nblocks"] == len(j["history"][-1]["rho"])
+    assert c.get(f"/api/job/{sv['job']}/export?fmt=data").status_code == 200
+    assert c.get(f"/api/job/{sv['job']}/export?fmt=xyz").status_code == 200
