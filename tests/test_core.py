@@ -1,0 +1,95 @@
+"""Veri dosyası gerektirmeyen çekirdek testleri (CI'da çalışır).
+
+    pytest -q
+"""
+import dataclasses
+
+import numpy as np
+import pytest
+
+from elris2d_web.core.datfile import read_dat, geometric_factor
+from elris2d_web.core.fwd import Forward, make_model
+from elris2d_web.core.inversion import Inversion, InvOptions
+
+
+def write_wenner(path, n_el=25, a_max=6, rho=100.0):
+    """Düz yüzeyli Wenner .DAT dosyası (x = dizilim merkezi)."""
+    rows = []
+    for a in range(1, a_max + 1):
+        for i in range(n_el - 3 * a):
+            rows.append((i + 1.5 * a, float(a), rho))
+    with open(path, "w") as fh:
+        fh.write("Sentetik Wenner\n1.0\n1\n%d\n1\n0\n" % len(rows))
+        for x, a, r in rows:
+            fh.write(f"{x:.2f} {a:.2f} {r:.3f}\n")
+        fh.write("0\n0\n0\n0\n")
+    return len(rows)
+
+
+@pytest.fixture(scope="module")
+def survey(tmp_path_factory):
+    p = tmp_path_factory.mktemp("veri") / "wenner.dat"
+    n = write_wenner(p)
+    s = read_dat(str(p))
+    assert s.n == n
+    return s
+
+
+def test_read_geometry(survey):
+    # ilk satır: a=1, merkez 1.5 -> A=0, M=1, N=2, B=3
+    assert survey.array == 1
+    np.testing.assert_allclose([survey.ax[0], survey.mx[0], survey.nx[0], survey.bx[0]], [0, 1, 2, 3])
+    k = geometric_factor(survey)
+    np.testing.assert_allclose(k[0], 2 * np.pi * 1.0, rtol=1e-12)
+
+
+def test_forward_homogeneous_and_jacobian(survey):
+    mg = make_model(survey)
+    f = Forward(survey, mg)
+    f.calibrate()
+    # analitik yarı-uzay potansiyeline yakınlık (ağ hatası)
+    err = f._V0 * geometric_factor(survey) - 1.0
+    assert np.max(np.abs(err)) < 0.05
+    # homojen model: rho_a = rho, J satır toplamı = 1
+    ra, J = f.run(np.full(mg.nblocks, 50.0), jacobian=True)
+    np.testing.assert_allclose(ra, 50.0, rtol=1e-6)
+    np.testing.assert_allclose(J.sum(1), 1.0, atol=1e-4)
+    # sonlu fark kontrolü
+    rng = np.random.default_rng(0)
+    rho = 100 * np.exp(rng.normal(0, 0.5, mg.nblocks))
+    ra, J = f.run(rho, jacobian=True)
+    for b in (0, mg.nblocks // 2, mg.nblocks - 1):
+        h = 1e-4
+        r2 = rho.copy(); r2[b] *= np.exp(h)
+        fd = (np.log(f.run(r2)[0]) - np.log(ra)) / h
+        assert np.max(np.abs(fd - J[:, b])) < 1e-3
+
+
+@pytest.mark.parametrize("opts", [
+    InvOptions(max_iter=6),
+    InvOptions(max_iter=6, data_norm="L1", model_norm="L1", constraint="model"),
+])
+def test_inversion_recovers_synthetic(survey, opts):
+    inv0 = Inversion(survey, opts)
+    blocks = inv0.model.blocks
+    xc = 0.5 * (blocks[:, 3] + blocks[:, 4])
+    layer = blocks[:, 0].astype(int)
+    rho = np.full(inv0.model.nblocks, 100.0)
+    rho[(np.abs(xc - 12) < 2.5) & (layer >= 2) & (layer <= 4)] = 10.0   # iletken blok
+    ra, _ = inv0.fwd.run(rho)
+    syn = dataclasses.replace(survey, rho=ra)
+    hist = Inversion(syn, opts).run()
+    assert hist[0].rms > 5.0
+    assert hist[-1].rms < 0.3 * hist[0].rms
+    assert hist[-1].rms < 3.0
+
+
+def test_server_endpoints(survey, tmp_path):
+    from elris2d_web import server
+    write_wenner(tmp_path / "a.dat")
+    c = server.app.test_client()
+    r = c.get("/api/browse?path=" + str(tmp_path)).get_json()
+    assert [f["name"] for f in r["files"]] == ["a.dat"]
+    d = c.post("/api/load", json={"path": str(tmp_path / "a.dat")}).get_json()
+    assert d["n"] == survey.n
+    assert c.get("/").status_code == 200
