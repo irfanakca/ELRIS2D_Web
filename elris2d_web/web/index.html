@@ -94,6 +94,7 @@
               <label><input type="radio" name="mtype" value="rho" checked> ρ</label>
               <label id="ipModelToggle" style="display:none"><input type="radio" name="mtype" value="ip"> IP</label>
               <button id="btnRevCmap" class="mini-btn toggle" title="Renk ölçeğini ters çevir (R)">⇄ Renk</button>
+              <button id="btnContours" class="mini-btn toggle" title="Kontur çizgilerini aç/kapat (K) — ayarlar: Görünüm">≋ Kontur</button>
               <span class="sep"></span>
               İterasyon <input type="range" id="iterSlider" min="0" max="0" value="0" disabled> <b id="iterLabel">–</b>
             </div>
@@ -176,6 +177,15 @@
           <span><input type="number" id="vmin" placeholder="oto" step="any"> – <input type="number" id="vmax" placeholder="oto" step="any"></span></label>
         <label>Model gösterimi
           <select id="mview"><option value="smooth">Yumuşatılmış</option><option value="blocks">Bloklar</option></select></label>
+        <label class="chk" title="Veri ve model kesitlerinde renk bandı sınırlarında kontur çizgileri"><input type="checkbox" id="contours"> Kontur çizgileri</label>
+        <label class="chk" title="Kontur çizgilerinin üzerine değerlerini yaz"><input type="checkbox" id="contourLabels" checked> Kontur değerlerini göster</label>
+        <label>Kontur aralığı
+          <select id="contourEvery">
+            <option value="1">Her renk sınırı</option>
+            <option value="2" selected>Her 2. sınır</option>
+            <option value="3">Her 3. sınır</option>
+            <option value="4">Her 4. sınır</option>
+          </select></label>
         <label>Duyarlılık maskesi <input type="range" id="sensMask" min="0" max="0.2" step="0.005" value="0"></label>
         <label class="chk"><input type="checkbox" id="showPoints" checked> Veri noktalarını göster</label>
         <label class="chk"><input type="checkbox" id="showElec" checked> Elektrotları göster</label>
@@ -213,6 +223,7 @@
         <tr><td>S</td><td>Ayarlar paneli</td></tr>
         <tr><td>T</td><td>Açık / koyu tema</td></tr>
         <tr><td>R</td><td>Renk ölçeğini ters çevir</td></tr>
+        <tr><td>K</td><td>Kontur çizgilerini aç/kapat</td></tr>
         <tr><td>Ctrl+O</td><td>Çalışma klasörü seç</td></tr>
       </table>
       <p class="muted">Yapma kesitte ayıklama modunda noktalara tıklayarak veriyi çıkarın/geri alın; sürükleyerek dikdörtgen seçim yapabilirsiniz.</p>

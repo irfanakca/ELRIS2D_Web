@@ -288,10 +288,16 @@ function viewOpts() {
     vmin: $("#vmin").value === "" ? null : +$("#vmin").value, vmax: $("#vmax").value === "" ? null : +$("#vmax").value,
     mview: $("#mview").value, sens: +$("#sensMask").value, points: $("#showPoints").checked,
     elec: $("#showElec").checked, trueScale: $("#trueScale").checked, cutCorners: $("#cutCorners").checked,
+    contours: $("#contours").checked, contourLabels: $("#contourLabels").checked,
+    contourEvery: Math.max(1, +$("#contourEvery").value || 1),
   };
 }
-const VIEW_IDS = ["cmap", "cmapRev", "ncolors", "vmin", "vmax", "mview", "sensMask", "showPoints", "showElec", "trueScale", "trimPct", "cutCorners"];
-function syncRevBtn() { $("#btnRevCmap").classList.toggle("on", $("#cmapRev").checked); }
+const VIEW_IDS = ["cmap", "cmapRev", "ncolors", "vmin", "vmax", "mview", "sensMask", "showPoints", "showElec", "trueScale", "trimPct", "cutCorners",
+  "contours", "contourLabels", "contourEvery"];
+function syncRevBtn() {
+  $("#btnRevCmap").classList.toggle("on", $("#cmapRev").checked);
+  $("#btnContours").classList.toggle("on", $("#contours").checked);
+}
 function saveView() { const v = {}; VIEW_IDS.forEach((id) => { const e = $("#" + id); v[id] = e.type === "checkbox" ? e.checked : e.value; }); LS.set("view", v); }
 function loadView() { const v = LS.get("view", {}); VIEW_IDS.forEach((id) => { if (id in v) { const e = $("#" + id); if (e.type === "checkbox") e.checked = v[id]; else e.value = v[id]; } }); }
 
@@ -530,6 +536,110 @@ function paint(F, fn, sc, alphaFn, clipPoly) {
   ctx.drawImage(_off, F.x0, F.y0, F.pw, F.ph);
   ctx.restore();
 }
+// ---- kontur çizgileri: renk bandı sınırlarında (her "every". sınır) marching squares.
+// fn, boyamada kullanılan değer fonksiyonunun aynısıdır (scale uzayında: log10 ya da doğrusal),
+// böylece topografya, kırpma ve örtü kendiliğinden doğru olur. Hesap ekran ızgarasında yapılır.
+function fmtContour(v) {
+  if (!isFinite(v)) return "";
+  const a = Math.abs(v);
+  if (a < 1e-9) return "0";
+  if (a >= 100) return Math.round(v).toString();
+  // gereksiz sondaki sıfırlar atılır (5.00 -> 5, 12.50 -> 12.5)
+  return String(parseFloat(a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : v.toPrecision(2)));
+}
+function drawContours(F, fn, sc, clipPoly, vo) {
+  const { ctx } = F;
+  const step = 3;                                       // piksel
+  const nx = Math.max(2, Math.ceil(F.pw / step) + 1), ny = Math.max(2, Math.ceil(F.ph / step) + 1);
+  const px = (i) => F.x0 + Math.min(i * step, F.pw), py = (j) => F.y0 + Math.min(j * step, F.ph);
+  const V = new Float64Array(nx * ny);
+  for (let j = 0; j < ny; j++) {
+    const y = F.iy(py(j));
+    for (let i = 0; i < nx; i++) { const v = fn(F.ix(px(i)), y); V[j * nx + i] = isFinite(v) ? v : NaN; }
+  }
+  const levels = [];
+  for (let k = vo.contourEvery; k < sc.ncol; k += vo.contourEvery) levels.push(sc.L0 + k / sc.ncol * (sc.L1 - sc.L0));
+  if (!levels.length) return;
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(F.x0, F.y0, F.pw, F.ph); ctx.clip();
+  let clipPath = null;
+  if (clipPoly && clipPoly.length > 2) {
+    clipPath = new Path2D();
+    clipPoly.forEach(([x, y], i) => (i ? clipPath.lineTo(F.X(x), F.Y(y)) : clipPath.moveTo(F.X(x), F.Y(y))));
+    clipPath.closePath(); ctx.clip(clipPath);
+  }
+  // etiket kutusu tamamen kesit içinde mi (isPointInPath cihaz pikseli ister)
+  const inside = (x, y) => {
+    if (clipPath && !ctx.isPointInPath(clipPath, x * F.dpr, y * F.dpr)) return false;
+    return isFinite(fn(F.ix(x), F.iy(y)));
+  };
+  ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = 0.9; ctx.lineJoin = "round";
+  const segsByLevel = [];
+  for (const L of levels) {
+    const segs = [];
+    ctx.beginPath();
+    for (let j = 0; j < ny - 1; j++) {
+      for (let i = 0; i < nx - 1; i++) {
+        const a = V[j * nx + i], b = V[j * nx + i + 1], c = V[(j + 1) * nx + i + 1], d = V[(j + 1) * nx + i];
+        if (a !== a || b !== b || c !== c || d !== d) continue;     // NaN: alan dışı
+        const ka = a > L, kb = b > L, kc = c > L, kd = d > L;
+        if (ka === kb && kb === kc && kc === kd) continue;
+        const x0 = px(i), x1 = px(i + 1), y0 = py(j), y1 = py(j + 1);
+        const t = (u, v) => (L - u) / (v - u);
+        const E = {                                                  // kenar kesişim noktaları
+          T: () => [x0 + t(a, b) * (x1 - x0), y0], R: () => [x1, y0 + t(b, c) * (y1 - y0)],
+          B: () => [x0 + t(d, c) * (x1 - x0), y1], L: () => [x0, y0 + t(a, d) * (y1 - y0)],
+        };
+        const cross = [];
+        if (ka !== kb) cross.push("T"); if (kb !== kc) cross.push("R");
+        if (kd !== kc) cross.push("B"); if (ka !== kd) cross.push("L");
+        let pairs;
+        if (cross.length === 2) pairs = [cross];
+        else {                                                       // eyer noktası: merkez değerine göre
+          const ctr = (a + b + c + d) / 4 > L;
+          pairs = ctr === ka ? [["T", "R"], ["B", "L"]] : [["L", "T"], ["R", "B"]];
+        }
+        for (const [p, q] of pairs) {
+          const P = E[p](), Q = E[q]();
+          ctx.moveTo(P[0], P[1]); ctx.lineTo(Q[0], Q[1]);
+          segs.push(P[0], P[1], Q[0], Q[1]);
+        }
+      }
+    }
+    ctx.stroke();
+    segsByLevel.push(segs);
+  }
+
+  if (vo.contourLabels) {
+    // etiket yerleşimi: aynı seviyede ~170 px, farklı seviyeler arasında ~42 px aralık
+    ctx.font = "10px Segoe UI"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    const placed = [];   // [x, y, seviye]
+    const far = (x, y, li) => placed.every(([u, v, l]) => {
+      const d2 = (u - x) ** 2 + (v - y) ** 2;
+      return l === li ? d2 > 170 * 170 : d2 > 42 * 42;
+    });
+    const margin = 14;
+    levels.forEach((L, li) => {
+      const s = segsByLevel[li], txt = fmtContour(sc.log ? Math.pow(10, L) : L);
+      const w = ctx.measureText(txt).width + 6;
+      for (let k = 0; k < s.length; k += 4 * 6) {                  // her 6. parçayı aday al
+        const x = (s[k] + s[k + 2]) / 2, y = (s[k + 1] + s[k + 3]) / 2;
+        if (x < F.x0 + w / 2 + 2 || x > F.x0 + F.pw - w / 2 - 2 || y < F.y0 + margin || y > F.y0 + F.ph - margin / 2) continue;
+        if (!far(x, y, li)) continue;
+        const hw = w / 2 + 1;
+        if (!(inside(x - hw, y - 7) && inside(x + hw, y - 7) && inside(x - hw, y + 7) && inside(x + hw, y + 7))) continue;
+        placed.push([x, y, li]);
+        ctx.fillStyle = "rgba(255,255,255,0.78)";
+        ctx.fillRect(x - w / 2, y - 6.5, w, 13);
+        ctx.fillStyle = "#111";
+        ctx.fillText(txt, x, y + 0.5);
+      }
+    });
+  }
+  ctx.restore();
+}
+
 // yapma kesit kırpma çokgeni: veri noktalarının dışbükey örtüsü (sunucudan)
 function hullPoly(g) { return g && g.clip ? g.clip : null; }
 
@@ -590,6 +700,7 @@ async function drawMeasured(seq, vo, sc, dtype) {
   if (seq !== drawSeq) return;
   const F = frame(cv, xr, [0, zmax], { trueScale: vo.trueScale });
   if (g) paint(F, (x, z) => sampleGrid(g, x, z), sc, null, hullPoly(g));
+  if (g && vo.contours) drawContours(F, (x, z) => sampleGrid(g, x, z), sc, hullPoly(g), vo);
   axes(F, "Yapma derinlik", false);
   if (vo.points) drawPoints(F, d, true);
   if (vo.elec) drawElectrodes(F, d.electrodes, 0);
@@ -642,6 +753,7 @@ async function drawCalc(seq, vo, sc) {
   }
   if (seq !== drawSeq) return;
   if (g) paint(F, (x, z) => sampleGrid(g, x, z), scale, null, hullPoly(g));
+  if (g && vo.contours) drawContours(F, (x, z) => sampleGrid(g, x, z), scale, hullPoly(g), vo);
   axes(F, "Yapma derinlik");
   if (vo.points) drawPoints(F, d, false);
   if (vo.elec) drawElectrodes(F, d.electrodes, 0);
@@ -727,6 +839,7 @@ async function drawModel(seq, vo, sc, mtype) {
   for (let i = 0; i <= N; i++) { const z = zb * i / N, x = xrr(z); clip.push([x, top(x) + sgn * z]); }
   for (let i = N; i >= 0; i--) { const z = zb * i / N, x = xl(z); clip.push([x, top(x) + sgn * z]); }
   paint(F, fn, sc, alphaFn, clip);
+  if (vo.contours) drawContours(F, fn, sc, clip, vo);
   axes(F, tf ? "Kot (m)" : "Derinlik (m)");
   if (vo.elec) drawElectrodes(F, d.electrodes, 0, tf || null);
   if (tf) { // yüzey çizgisi
@@ -982,6 +1095,7 @@ function bind() {
   VIEW_IDS.forEach((id) => $("#" + id).addEventListener(id === "sensMask" ? "input" : "change", () => { saveView(); syncRevBtn(); redraw(); }));
   // renk ölçeğini ters çevir: model panelindeki düğme ayarlardaki kutuyla eşli
   $("#btnRevCmap").onclick = () => { const c = $("#cmapRev"); c.checked = !c.checked; c.dispatchEvent(new Event("change")); };
+  $("#btnContours").onclick = () => { const c = $("#contours"); c.checked = !c.checked; c.dispatchEvent(new Event("change")); };
   syncRevBtn();
   $$("input[name=dtype], input[name=mtype]").forEach((r) => (r.onchange = redraw));
   $("#showMisfit").onchange = redraw;
@@ -998,6 +1112,7 @@ function bind() {
     else if (e.key === "s" || e.key === "S") $("#btnSettings").click();
     else if (e.key === "t" || e.key === "T") $("#btnTheme").click();
     else if (e.key === "r" || e.key === "R") $("#btnRevCmap").click();
+    else if (e.key === "k" || e.key === "K") $("#btnContours").click();
     else if (e.key === "?") $("#help").hidden = false;
     else if (document.activeElement !== $("#fileList") && (e.key === "ArrowLeft" || e.key === "ArrowRight") && S.hist.length) { setIter(S.iter + (e.key === "ArrowRight" ? 1 : -1)); e.preventDefault(); }
   });
