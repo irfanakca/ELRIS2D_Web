@@ -15,6 +15,7 @@ venv/
 *.INV
 *_elris2d_*.xyz
 *_elris2d_*.csv
+*.elris2d.json
 
 # Editör
 .vscode/
