@@ -161,6 +161,101 @@ def _smooth_model(inv: Inversion, rho, log=True):
     return _smooth_blocks(_model_payload(inv), rho, xr=(float(el.min()), float(el.max())), log=log)
 
 
+# ---------------------------------------------------------------- sonuç kaydı
+RESULT_EXT = ".elris2d.json"
+RESULT_VERSION = 1
+
+
+def _result_paths(data_path: str) -> list[str]:
+    """Sonuç dosyasının aday yerleri: veri dosyasının yanı, yoksa kullanıcı klasörü."""
+    import hashlib
+    side = os.path.splitext(data_path)[0] + RESULT_EXT
+    h = hashlib.sha1(os.path.normcase(os.path.abspath(data_path)).encode("utf-8")).hexdigest()[:16]
+    home = os.path.join(os.path.expanduser("~"), ".elris2d", "results",
+                        f"{os.path.splitext(os.path.basename(data_path))[0]}_{h}{RESULT_EXT}")
+    return [side, home]
+
+
+def _find_result(data_path: str) -> str | None:
+    for p in _result_paths(data_path):
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _g(v):  # 6 anlamlı basamak: dosya küçük kalır
+    return None if v is None or not np.isfinite(v) else float(f"{v:.6g}")
+
+
+def _save_result(job: dict) -> str | None:
+    """Biten ters çözümü JSON olarak kaydeder; kaydedilen yolu döndürür."""
+    import json
+    path = job["path"]
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    rec = {
+        "format": "ELRIS2D_Web result", "version": RESULT_VERSION, "app_version": __version__,
+        "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "data": {"name": os.path.basename(path), "size": st.st_size, "mtime": st.st_mtime},
+        "options": job.get("opts", {}), "mask": job.get("mask", []), "status": job["status"],
+        "mesh": job.get("mesh"), "model": job["model"], "keep": job["keep"],
+        "history": [{"it": h["it"], "rms": _g(h["rms"]), "lam": _g(h.get("lam")), "time": _g(h.get("time")),
+                     "step": _g(h.get("step")), "rho": [_g(v) for v in h["rho"]],
+                     "calc": [_g(v) for v in h["calc"]]} for h in job["history"]],
+        "sens": [_g(v) for v in job["sens"]] if job.get("sens") is not None else None,
+        "ip": None if not job.get("ip") else {"m": [_g(v) for v in job["ip"]["m"]],
+                                              "calc": [_g(v) for v in job["ip"]["calc"]],
+                                              "rms": _g(job["ip"]["rms"])},
+    }
+    txt = json.dumps(rec, ensure_ascii=False, separators=(",", ":"))
+    for p in _result_paths(path):
+        try:
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            tmp = p + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(txt)
+            os.replace(tmp, p)
+            # eski konumda kalmış kayıt varsa (ör. önceden yazılamayan klasör) güncel olanı tek bırak
+            for q in _result_paths(path):
+                if q != p and os.path.isfile(q):
+                    try:
+                        os.remove(q)
+                    except OSError:
+                        pass
+            return p
+        except OSError:
+            continue
+    return None
+
+
+def _load_result(data_path: str) -> dict | None:
+    """Kayıtlı sonucu okuyup bir iş (JOBS) olarak kaydeder; istemci için özet döndürür."""
+    import json
+    p = _find_result(data_path)
+    if not p:
+        return None
+    try:
+        with open(p, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        if rec.get("format") != "ELRIS2D_Web result" or not rec.get("history"):
+            return None
+        st = os.stat(data_path)
+        d = rec.get("data", {})
+        stale = d.get("size") != st.st_size or abs(d.get("mtime", 0) - st.st_mtime) > 2
+        jid = "kayit-" + uuid.uuid4().hex[:8]
+        JOBS[jid] = {"status": rec.get("status", "bitti"), "history": rec["history"], "path": data_path,
+                     "opts": rec.get("options", {}), "mask": rec.get("mask", []), "model": rec["model"],
+                     "keep": rec["keep"], "sens": rec.get("sens"), "ip": rec.get("ip"),
+                     "mesh": rec.get("mesh"), "created": time.time(), "file": p}
+        return {"job": jid, "file": p, "saved": rec.get("saved"), "stale": stale,
+                "options": rec.get("options", {}), "mask": rec.get("mask", []),
+                "status": rec.get("status", "bitti")}
+    except Exception:
+        return None
+
+
 def _apply_mask(s, mask):
     if not mask:
         return s
@@ -243,6 +338,7 @@ def browse():
                     elif e.name.lower().endswith(DATA_EXT):
                         st = e.stat()
                         files.append({"name": e.name, "size": st.st_size, "mtime": st.st_mtime,
+                                      "has_result": _find_result(e.path) is not None,
                                       **_quick_header(e.path)})
                 except OSError:
                     pass
@@ -269,6 +365,7 @@ def load():
         p["pseudo_ip"] = None
     p["path"] = path
     p["name"] = os.path.basename(path)
+    p["saved"] = _load_result(path)   # kayıtlı ters çözüm sonucu (varsa)
     return jsonify(p)
 
 
@@ -307,6 +404,8 @@ def _run_job(jid: str, path: str, opts: dict, mask: list):
                 mm, calc, rms = r
                 job["ip"] = {"m": mm.tolist(), "calc": calc.tolist(), "rms": rms}
         job["status"] = "iptal" if inv.cancelled else "bitti"
+        if len(job["history"]) > 1:
+            job["file"] = _save_result(job)
     except Exception as e:
         job["status"] = "hata"
         job["error"] = f"{e}"
@@ -318,7 +417,7 @@ def invert():
     js = request.json
     jid = uuid.uuid4().hex[:10]
     JOBS[jid] = {"status": "sırada", "history": [], "path": js["path"], "opts": js.get("options", {}),
-                 "created": time.time()}
+                 "mask": sorted(int(i) for i in js.get("mask", [])), "created": time.time()}
     th = threading.Thread(target=_run_job, args=(jid, js["path"], js.get("options", {}), js.get("mask", [])),
                           daemon=True)
     th.start()
@@ -340,6 +439,7 @@ def job_status(jid):
         out["sens"] = job.get("sens")
         out["smooth"] = job.get("smooth")
         out["ip"] = job.get("ip")
+        out["file"] = job.get("file")
     return jsonify(out)
 
 
@@ -386,7 +486,6 @@ def export(jid):
     fmt = request.args.get("fmt", "xyz")
     it = int(request.args.get("it", len(job["history"]) - 1))
     h = job["history"][it]
-    inv = job["inv"]
     m = job["model"]
     name = os.path.splitext(os.path.basename(job["path"]))[0]
     buf = io.StringIO()
@@ -402,7 +501,10 @@ def export(jid):
             buf.write(f"{m['x0'][i]:.4f},{m['x1'][i]:.4f},{m['z0'][i]:.4f},{m['z1'][i]:.4f},{h['rho'][i]:.4f},{sens[i]:.5f}\n")
         fn = f"{name}_bloklar_it{it}.csv"
     elif fmt == "data":
-        s = inv.s
+        # veri her zaman dosyadan (kayıttan yüklenen sonuçlarda bellekte ters çözüm nesnesi yok)
+        s = read_dat(job["path"])
+        if job.get("mask"):
+            s, _ = _apply_mask(s, job["mask"])
         dd = median_depth(s)
         mid = s.midpoints()
         buf.write("A,B,M,N,x_orta,derinlik,olculen,hesaplanan,fark_yuzde\n")
