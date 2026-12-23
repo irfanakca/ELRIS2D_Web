@@ -17,7 +17,8 @@ EXCLUDES = [
 a = Analysis(
     [os.path.join(SPECPATH, "launcher.py")],
     pathex=[ROOT],
-    datas=[(os.path.join(ROOT, "elris2d_web", "web"), "elris2d_web/web")],
+    datas=[(os.path.join(ROOT, "elris2d_web", "web"), "elris2d_web/web"),
+           (os.path.join(ROOT, "samples"), "samples")],      # örnek CERES verileri
     hiddenimports=[],
     excludes=EXCLUDES,
     noarchive=False,
