@@ -49,6 +49,24 @@ python -m elris2d_web               # kurulum yapmadan, kaynak klasörden
 
 Windows'ta kaynak klasördeki `ELRIS2D_Web.bat` dosyasına çift tıklamak da yeterlidir.
 
+## Örnek veriler
+
+`samples/` klasöründe CERES cihazıyla toplanmış beş gerçek saha ölçümü vardır
+(genel dizilim .DAT biçimi). Depoyla birlikte iner; exe ise bunları ilk açılışta
+`%USERPROFILE%\ELRIS2D_Web\ornekler` klasörüne kopyalar ve gezgini orada açar.
+
+| Dosya | Elektrot | Veri | Aralık (m) | Varsayılan ayarlarla RMS |
+|---|---|---|---|---|
+| `01_ANTALYA_0134.dat` | 136 | 1000 | 10 | 37,6 → 4,4 % |
+| `02_ERT_0174.dat` | 40 | 155 | 5 | 37,8 → 4,8 % |
+| `03_ISPARTA_0003.dat` | 48 | 357 | 5 | 58,8 → 3,0 % |
+| `04_BOLU_002.dat` | 64 | 651 | 10 | 25,6 → 5,5 % |
+| `05_ERT_0155_ANKARA.dat` | 48 | 304 | 1 | 26,4 → 2,1 % |
+
+```bash
+elris2d-web --dir samples
+```
+
 ## Özellikler
 
 * Dizilimler: Wenner (α, β, γ), pol-pol, dipol-dipol, pol-dipol (ileri/geri),

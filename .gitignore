@@ -13,6 +13,8 @@ venv/
 *.DAT
 *.inv
 *.INV
+# örnek veriler depoda kalır (sonuçları hariç)
+!samples/*.dat
 *_elris2d_*.xyz
 *_elris2d_*.csv
 *.elris2d.json
