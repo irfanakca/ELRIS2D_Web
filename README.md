@@ -11,6 +11,15 @@ Gauss-Newton, 2.5D finite-element forward model) with a local browser UI.*
 
 ## Kurulum
 
+**Windows – hazır program (Python gerekmez)**
+
+[**ELRIS2D_Web.exe indir**](https://github.com/irfanakca/ELRIS2D_Web/releases/latest/download/ELRIS2D_Web.exe)
+(tek dosya, ~50 MB · [tüm sürümler](https://github.com/irfanakca/ELRIS2D_Web/releases))
+
+İndirip çift tıklayın; tarayıcıda arayüz açılır. Açılan konsol penceresi kapanınca
+program da kapanır. Exe dijital olarak imzalı olmadığından Windows SmartScreen ilk
+açılışta uyarı verebilir: *Ek bilgi → Yine de çalıştır*.
+
 **pip**
 
 ```bash
