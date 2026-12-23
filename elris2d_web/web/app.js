@@ -166,7 +166,7 @@ function renderList() {
       return `<div class="${cls}" data-i="${i}"><span class="ic">${e.type === "up" ? "↰" : "▸"}</span><span class="nm">${e.name}</span><span></span></div>`;
     const sub = [e.array, e.n ? e.n + " veri" : "", fmtSize(e.size)].filter(Boolean).join(" · ");
     return `<div class="${cls}" data-i="${i}" title="${(e.title || "").replace(/"/g, "&quot;")}"><span class="ic">${ERT_ICON}</span><span class="nm">${e.name}</span>` +
-      `<span></span><div class="sub">${sub}</div></div>`;
+      `<span>${e.has_result ? '<span class="badge res" title="Kayıtlı ters çözüm sonucu var">✓ sonuç</span>' : ""}</span><div class="sub">${sub}</div></div>`;
   }).join("");
   scrollCurIntoView();
 }
@@ -220,7 +220,30 @@ async function loadFile(path) {
   updateMaskButtons();
   status("Hazır");
   log(`${d.name} yüklendi (${d.n} veri, ${d.array})`);
+  if (d.saved) await restoreSaved(d.saved);
   drawAll();
+}
+// yazılımın kendi kaydından (<ad>.elris2d.json) önceki ters çözüm sonucunu geri yükle
+async function restoreSaved(sv) {
+  let r;
+  try { r = await api(`/api/job/${sv.job}?since=0`); }
+  catch (e) { log("Kayıtlı sonuç okunamadı: " + e.message, "w"); return; }
+  if (!r.model || !r.history || !r.history.length) return;
+  S.results.main = newResult("main");
+  useResult("main");
+  S.mask = new Set(sv.mask || []);
+  setR("job", sv.job);
+  setR("model", prepModel(r.model)); setR("keep", r.keep);
+  setR("hist", r.history); setR("sens", r.sens); setR("ip", r.ip);
+  if (r.mesh) $("#stMesh").textContent = `Ağ ${r.mesh.nx}×${r.mesh.nz} (${r.mesh.nodes} düğüm) · ${S.model.nb} blok · ${r.mesh.k} dalga sayısı`;
+  useResult("main");
+  $("#stBar").style.width = "100%";
+  updateMaskButtons();
+  const last = S.hist[S.hist.length - 1];
+  log(`Kayıtlı sonuç yüklendi: ${S.hist.length - 1} iterasyon, RMS ${last.rms != null ? last.rms.toFixed(2) : "?"} %` +
+    (sv.saved ? ` (${sv.saved})` : ""), "o");
+  if (S.ip && S.ip.rms != null) log(`IP sonucu: RMS ${S.ip.rms.toFixed(3)} ${S.data.ip_unit || ""}`, "o");
+  if (sv.stale) log("Uyarı: veri dosyası sonuç kaydedildikten sonra değişmiş; ters çözümü yeniden çalıştırın.", "w");
 }
 function resetResults() {
   S.results = {}; S.src = null;
@@ -319,6 +342,11 @@ async function poll() {
     log(`${r.status === "iptal" ? "Durduruldu" : "Tamamlandı"}: ${S.hist.length - 1} iterasyon, RMS ${last.rms.toFixed(2)} %, toplam ${dt} s`, "o");
     if (S.ip) { log(`IP ters çözümü: RMS ${S.ip.rms.toFixed(3)} ${S.data.ip_unit}`, "o"); $("#ipModelToggle").style.display = ""; }
     $("#stBar").style.width = "100%";
+    if (r.file) {
+      log("Sonuç kaydedildi: " + r.file);
+      const fe = (S.allEntries || []).find((e) => e.path === S.loadedPath);
+      if (fe && !fe.has_result) { fe.has_result = true; renderList(); }
+    }
     finishRun();
     const keepIter = S.iter;
     useResult("main"); S.iter = keepIter; $("#iterSlider").value = S.iter;
