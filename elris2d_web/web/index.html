@@ -150,7 +150,7 @@
       </div>
       <div class="set-sec">
         <h4>Model ızgarası</h4>
-        <label>İlk katman kalınlığı <input type="number" data-opt="first_layer" placeholder="oto (0.5a)" step="any"></label>
+        <label title="İlk katman kalınlığı = çarpan × elektrot aralığı (a). 0.15–1 arası.">İlk katman kalınlığı (× a) <input type="number" data-opt="first_layer_factor" value="0.5" step="0.05" min="0.15" max="1"></label>
         <label>Katman kalınlık artışı <input type="number" data-opt="layer_factor" step="0.05" min="1" max="2"></label>
         <label>Derinlik çarpanı <input type="number" data-opt="depth_factor" step="0.1" min="0.3" max="3"></label>
         <label>Elektrotlar arası düğüm <input type="number" data-opt="nodes_per_spacing" step="1" min="2" max="8"></label>
@@ -166,6 +166,8 @@
             <option value="turbo">Turbo</option>
             <option value="viridis">Viridis</option>
             <option value="spectral">Spektral</option>
+            <option value="geosoft">Geosoft benzeri</option>
+            <option value="earthimager">EarthImager benzeri</option>
             <option value="gray">Gri</option>
           </select></label>
         <label class="chk"><input type="checkbox" id="cmapRev"> Renk ölçeğini ters çevir</label>

@@ -24,7 +24,7 @@ const PRESETS = {
   fast: { max_iter: 6, damping0: 0.16, damping_min: 0.015, damping_decay: 0.4, depth_damping: 1.05, vh_ratio: 1,
     constraint: "perturbation", data_norm: "L2", model_norm: "L2", jacobian: "quasi", conv_rel: 5 },
 };
-const GRID_DEFAULTS = { first_layer: "", layer_factor: 1.1, depth_factor: 1.0, nodes_per_spacing: 4, half_width: false,
+const GRID_DEFAULTS = { first_layer_factor: 0.5, layer_factor: 1.1, depth_factor: 1.0, nodes_per_spacing: 4, half_width: false,
   rho_min: "", rho_max: "", l1_cutoff: 0.05, l1_cutoff_model: 0.02, max_block_ratio: 10, trapezoid: false };
 
 const S = {
@@ -261,6 +261,10 @@ function readOpts() {
   $$("[data-opt]").forEach((el) => {
     const k = el.dataset.opt;
     if (el.type === "checkbox") o[k] = el.checked;
+    else if (k === "first_layer_factor") {   // elektrot aralığının katı, 0.15–1
+      const v = Math.min(1, Math.max(0.15, el.value === "" ? 0.5 : +el.value));
+      el.value = v; o[k] = v;
+    }
     else if (el.type === "number") o[k] = el.value === "" ? null : +el.value;
     else o[k] = el.value;
   });
