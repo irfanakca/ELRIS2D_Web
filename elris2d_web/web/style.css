@@ -140,6 +140,11 @@ button.wide { width: 100%; }
 .modal-body td:first-child { font-family: var(--mono); color: var(--acc); }
 .muted { color: var(--fg3); font-size: 12px; max-width: 380px; }
 body.editing #pMeas canvas { cursor: crosshair; }
+/* veri ayıklama modu ipucu: yalnızca mod açıkken, ölçülen kesit başlığında */
+.edit-hint { display: none; margin-left: 10px; padding: 1px 8px; border-radius: 3px; font-size: 11.5px;
+  background: #f2b13426; border: 1px solid #f2b134aa; color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+body.editing .edit-hint { display: inline-block; }
+body.editing #pMeas { box-shadow: inset 0 0 0 1px #f2b134aa; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 5px; border: 2px solid var(--bg2); }
 ::-webkit-scrollbar-track { background: transparent; }
