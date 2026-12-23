@@ -89,8 +89,11 @@ class ModelGrid:
         return self.blocks[:, 0].astype(int)
 
 
+FIRST_LAYER_MIN, FIRST_LAYER_MAX = 0.15, 1.0   # ilk katman kalınlığı / elektrot aralığı
+
+
 def make_model(survey: Survey, opts: dict | None = None) -> ModelGrid:
-    o = {"first_layer": None, "layer_factor": 1.10, "depth_factor": 1.0,
+    o = {"first_layer": None, "first_layer_factor": 0.5, "layer_factor": 1.10, "depth_factor": 1.0,
          "half_width": False, "trapezoid": True, "max_block_ratio": 10.0}
     if opts:
         o.update({k: v for k, v in opts.items() if v is not None})
@@ -111,7 +114,9 @@ def make_model(survey: Survey, opts: dict | None = None) -> ModelGrid:
 
 def _build_model(survey: Survey, edges: np.ndarray, o: dict) -> ModelGrid:
     doi = median_depth(survey) * o["depth_factor"]
-    t1 = o["first_layer"] or 0.5 * survey.unit
+    # ilk katman kalınlığı = çarpan × elektrot aralığı (0.15–1); "first_layer" (m) verilirse o geçerli
+    fac = float(np.clip(o["first_layer_factor"], FIRST_LAYER_MIN, FIRST_LAYER_MAX))
+    t1 = o["first_layer"] or fac * survey.unit
     # Kalınlıklar: t1, t1, t1*f, t1*f^2, ...
     depths = [t1]
     th = t1

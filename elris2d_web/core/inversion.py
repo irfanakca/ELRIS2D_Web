@@ -40,7 +40,8 @@ class InvOptions:
     rho_min: float | None = None
     rho_max: float | None = None
     # model ızgarası
-    first_layer: float | None = None
+    first_layer_factor: float = 0.5   # ilk katman kalınlığı = çarpan × elektrot aralığı (0.15–1)
+    first_layer: float | None = None  # (isteğe bağlı) mutlak kalınlık, m; verilirse çarpanın yerine geçer
     layer_factor: float = 1.10
     depth_factor: float = 1.0
     half_width: bool = False
@@ -107,7 +108,8 @@ class Inversion:
         self.s = survey
         self.o = opts or InvOptions()
         o = self.o
-        self.model = make_model(survey, dict(first_layer=o.first_layer, layer_factor=o.layer_factor,
+        self.model = make_model(survey, dict(first_layer=o.first_layer, first_layer_factor=o.first_layer_factor,
+                                             layer_factor=o.layer_factor,
                                              depth_factor=o.depth_factor, half_width=o.half_width,
                                              max_block_ratio=o.max_block_ratio, trapezoid=o.trapezoid))
         self.fwd = Forward(survey, self.model, nodes_per_spacing=o.nodes_per_spacing)
