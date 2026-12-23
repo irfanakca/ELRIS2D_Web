@@ -85,6 +85,41 @@ def test_inversion_recovers_synthetic(survey, opts):
     assert hist[-1].rms < 3.0
 
 
+@pytest.mark.parametrize("kind", ["voronoi", "triangle"])
+def test_poly_cells(survey, kind):
+    """Voronoi / üçgen hücreler: kutuyu tam kaplar, her hücre FEM elemanı alır,
+    Jacobian sonlu farkla tutarlı ve sentetik iletken bulunur."""
+    from elris2d_web import server
+    opts = InvOptions(max_iter=6, cell_kind=kind)
+    inv0 = Inversion(survey, opts)
+    mg, c = inv0.model, inv0.model.cells
+    assert mg.kind == kind and mg.nblocks == c.n > 20
+    x0, x1, zb = c.box
+    area = sum(0.5 * abs(np.dot(p[:, 0], np.roll(p[:, 1], -1)) - np.dot(p[:, 1], np.roll(p[:, 0], -1))) for p in c.polys)
+    assert abs(area - (x1 - x0) * zb) < 1e-6 * (x1 - x0) * zb          # boşluksuz, örtüşmesiz
+    assert np.all(np.bincount(inv0.fwd.mesh.cell_block, minlength=c.n) > 0)
+    # homojen model ve sonlu fark
+    rho = 100 * np.exp(np.random.default_rng(1).normal(0, 0.4, c.n))
+    ra, J = inv0.fwd.run(rho, jacobian=True)
+    b = c.n // 3
+    r2 = rho.copy(); r2[b] *= np.exp(1e-4)
+    fd = (np.log(inv0.fwd.run(r2)[0]) - np.log(ra)) / 1e-4
+    assert np.max(np.abs(fd - J[:, b])) < 1e-3
+    # sentetik iletken
+    cx, cz = c.centroids.T
+    rho = np.full(c.n, 100.0)
+    rho[(np.abs(cx - 12) < 2.5) & (cz > 1.0) & (cz < 3.0)] = 10.0
+    syn = dataclasses.replace(survey, rho=inv0.fwd.run(rho)[0])
+    hist = Inversion(syn, opts).run()
+    assert hist[-1].rms < 0.3 * hist[0].rms
+    # sunucu yükü: çokgenler + pürüzsüz ızgara
+    inv0.m = np.log(rho)
+    p = server._model_payload(inv0)
+    assert p["kind"] == kind and len(p["polys"]) == c.n
+    g = server._smooth_any(p, rho)
+    assert len(g["log10"]) == g["nx"] * g["nz"] and np.all(np.isfinite(g["log10"]))
+
+
 def test_server_endpoints(survey, tmp_path):
     from elris2d_web import server
     write_wenner(tmp_path / "a.dat")
