@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ELRIS2D_Web</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <!-- ÜST ARAÇ ÇUBUĞU -->
+  <header id="toolbar">
+    <div class="brand"><span class="logo">◭</span> ELRIS<b>2D</b><span class="brand-sub">Web</span></div>
+    <div class="tb-group">
+      <button id="btnRun" class="primary" title="Ters çözümü başlat (F5 / Ctrl+Enter)">▶ Ters çözüm</button>
+      <button id="btnStop" title="Durdur (Esc)" disabled>■ Durdur</button>
+    </div>
+    <div class="tb-group">
+      <button id="btnEdit" class="toggle" title="Kötü veri ayıklama modu: psödokesitte noktalara tıkla (E)">✎ Veri ayıkla</button>
+      <button id="btnTrim" title="Son ters çözümde hatası eşikten büyük verileri çıkar" disabled>✂ Hatalıları çıkar</button>
+      <button id="btnResetMask" title="Tüm çıkarılan verileri geri al" disabled>↺</button>
+    </div>
+    <div class="tb-group">
+      <div class="dropdown">
+        <button id="btnExport" disabled>⤓ Dışa aktar ▾</button>
+        <div class="menu">
+          <a data-fmt="xyz">Model (XYZ – Surfer)</a>
+          <a data-fmt="blocks">Model blokları (CSV)</a>
+          <a data-fmt="data">Veri + hesaplanan + hata (CSV)</a>
+          <hr>
+          <a data-fmt="png">Görüntü (PNG)</a>
+          <a data-fmt="save">Veri dosyasının yanına kaydet</a>
+        </div>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <div class="tb-group">
+      <button id="btnTheme" title="Açık / koyu tema (T)">◐ Tema</button>
+      <button id="btnSettings" class="toggle on" title="Ayarlar panelini aç/kapat (S)">⚙ Ayarlar</button>
+      <button id="btnHelp" title="Kısayollar (?)">?</button>
+    </div>
+  </header>
+
+  <div id="main">
+    <!-- SOL: DOSYA GEZGİNİ -->
+    <aside id="explorer">
+      <div class="ex-head">
+        <select id="drives" title="Sürücü"></select>
+        <button id="btnUp" title="Üst klasör (Backspace)">↑</button>
+        <button id="btnHome" title="Çalışma klasörüne dön">⌂</button>
+        <button id="btnRefresh" title="Yenile">⟳</button>
+        <button id="btnBrowseDir" class="browse" title="Gözat: Windows klasör penceresiyle çalışma klasörü seç (Ctrl+O)">📂 Gözat</button>
+      </div>
+      <div class="workdir" id="workdirRow" title="Çalışma klasörü: ⌂ buraya döner. Gözat ile ya da şu anki klasörü ★ ile ayarlayın.">
+        <span class="wd-lbl">Çalışma:</span><span id="workdir" class="wd-path"></span>
+        <button id="btnSetWork" title="Şu anki klasörü çalışma klasörü yap">★</button>
+      </div>
+      <input id="pathInput" class="path" spellcheck="false" title="Klasör yolu – yazıp Enter">
+      <div class="ex-filter">
+        <input id="filter" placeholder="Filtrele…  (Ctrl+F)" spellcheck="false">
+      </div>
+      <div id="recent" class="recent"></div>
+      <div id="fileList" tabindex="0"></div>
+      <div class="ex-foot" id="exFoot"></div>
+    </aside>
+    <div class="splitter" id="splitL"></div>
+
+    <!-- ORTA: GRAFİKLER -->
+    <section id="center">
+      <div id="infoBar">
+        <div id="fileTitle">Soldan bir .DAT dosyası seçin</div>
+        <div id="fileMeta"></div>
+        <div id="warnings"></div>
+      </div>
+      <div id="plots">
+        <div class="panel" id="pMeas">
+          <div class="ptitle"><span>Ölçülen görünür özdirenç yapma kesiti</span><span class="pinfo" id="measInfo"></span>
+            <div class="ptools">
+              <label><input type="radio" name="dtype" value="rho" checked> ρa</label>
+              <label id="ipToggle" style="display:none"><input type="radio" name="dtype" value="ip"> IP</label>
+            </div>
+          </div>
+          <canvas></canvas>
+        </div>
+        <div class="panel" id="pCalc">
+          <div class="ptitle"><span>Hesaplanan görünür özdirenç yapma kesiti</span><span class="pinfo" id="calcInfo"></span>
+            <div class="ptools"><label><input type="checkbox" id="showMisfit"> % fark</label></div>
+          </div>
+          <canvas></canvas>
+        </div>
+        <div class="panel" id="pModel">
+          <div class="ptitle"><span>Ters çözüm modeli</span><span class="pinfo" id="modelInfo"></span>
+            <div class="ptools">
+              <label><input type="radio" name="mtype" value="rho" checked> ρ</label>
+              <label id="ipModelToggle" style="display:none"><input type="radio" name="mtype" value="ip"> IP</label>
+              <button id="btnRevCmap" class="mini-btn toggle" title="Renk ölçeğini ters çevir (R)">⇄ Renk</button>
+              <span class="sep"></span>
+              İterasyon <input type="range" id="iterSlider" min="0" max="0" value="0" disabled> <b id="iterLabel">–</b>
+            </div>
+          </div>
+          <canvas></canvas>
+        </div>
+        <div id="legend"><canvas id="legendCanvas"></canvas></div>
+      </div>
+      <div id="bottomStrip">
+        <div class="mini"><div class="mtitle">RMS hata (%)</div><canvas id="rmsChart"></canvas></div>
+        <div class="mini"><div class="mtitle">Veri uyumsuzluğu dağılımı (%)</div><canvas id="histChart"></canvas></div>
+        <div class="mini log"><div class="mtitle">Kayıt</div><div id="log"></div></div>
+      </div>
+    </section>
+    <div class="splitter" id="splitR"></div>
+
+    <!-- SAĞ: AYARLAR -->
+    <aside id="settings">
+      <div class="set-sec">
+        <h4>Hazır ayarlar</h4>
+        <div class="presets">
+          <button data-preset="standard" class="on" title="Dengeli varsayılan ayarlar (L2, model değişimi kısıtı)">Standart</button>
+          <button data-preset="smooth" title="Pürüzsüz model kısıtı, yavaş değişen yapılar">Pürüzsüz</button>
+          <button data-preset="robust" title="L1 norm: keskin sınırlar, gürültüye dayanıklı">Bloklu (L1)</button>
+          <button data-preset="fast" title="Quasi-Newton Jacobian, en hızlı">Hızlı</button>        </div>
+      </div>
+      <div class="set-sec">
+        <h4>Ters çözüm</h4>
+        <label>İterasyon sayısı <input type="number" data-opt="max_iter" min="1" max="30" step="1"></label>
+        <label>Başlangıç sönüm (λ₀) <input type="number" data-opt="damping0" step="0.01" min="0.001"></label>
+        <label>En küçük sönüm <input type="number" data-opt="damping_min" step="0.005" min="0.0001"></label>
+        <label>Sönüm azalma çarpanı <input type="number" data-opt="damping_decay" step="0.05" min="0.05" max="1"></label>
+        <label>Derinlikle sönüm artışı <input type="number" data-opt="depth_damping" step="0.01" min="1" max="2"></label>
+        <label>Düşey / yatay filtre oranı <input type="number" data-opt="vh_ratio" step="0.1" min="0.1" max="10"></label>
+        <label>Kısıt
+          <select data-opt="constraint">
+            <option value="perturbation">Model değişimi (klasik)</option>
+            <option value="model">Pürüzsüz model</option>
+          </select></label>
+        <label>Veri normu
+          <select data-opt="data_norm"><option>L2</option><option value="L1">L1 (robust)</option></select></label>
+        <label>Model normu
+          <select data-opt="model_norm"><option>L2</option><option value="L1">L1 (bloklu)</option></select></label>
+        <label class="row2">Robust ε (veri / model)
+          <span><input type="number" data-opt="l1_cutoff" step="0.01" min="0.001"> / <input type="number" data-opt="l1_cutoff_model" step="0.01" min="0.001"></span></label>
+        <label>Jacobian
+          <select data-opt="jacobian">
+            <option value="full">Her iterasyonda tam (Gauss-Newton)</option>
+            <option value="quasi">Quasi-Newton (Broyden)</option>
+          </select></label>
+        <label>Yakınsama: RMS değişimi &lt; % <input type="number" data-opt="conv_rel" step="0.5" min="0"></label>
+        <label class="row2">ρ sınırları
+          <span><input type="number" data-opt="rho_min" placeholder="min" step="any"> – <input type="number" data-opt="rho_max" placeholder="maks" step="any"></span></label>
+      </div>
+      <div class="set-sec">
+        <h4>Model ızgarası</h4>
+        <label>İlk katman kalınlığı <input type="number" data-opt="first_layer" placeholder="oto (0.5a)" step="any"></label>
+        <label>Katman kalınlık artışı <input type="number" data-opt="layer_factor" step="0.05" min="1" max="2"></label>
+        <label>Derinlik çarpanı <input type="number" data-opt="depth_factor" step="0.1" min="0.3" max="3"></label>
+        <label>Elektrotlar arası düğüm <input type="number" data-opt="nodes_per_spacing" step="1" min="2" max="8"></label>
+        <label>Maks. blok / veri oranı <input type="number" data-opt="max_block_ratio" step="0.5" min="0.5" max="50"></label>
+        <label class="chk"><input type="checkbox" data-opt="half_width"> Yarım genişlikte bloklar</label>
+        <label class="chk" title="İşaretli değilse model her derinlikte ilk ve son elektroda kadar uzanır"><input type="checkbox" data-opt="trapezoid"> Trapez model (derinlikle daralan)</label>
+      </div>
+      <div class="set-sec">
+        <h4>Görünüm</h4>
+        <label>Renk paleti
+          <select id="cmap">
+            <option value="classic">Klasik</option>
+            <option value="turbo">Turbo</option>
+            <option value="viridis">Viridis</option>
+            <option value="spectral">Spektral</option>
+            <option value="gray">Gri</option>
+          </select></label>
+        <label class="chk"><input type="checkbox" id="cmapRev"> Renk ölçeğini ters çevir</label>
+        <label>Renk sayısı <input type="number" id="ncolors" value="17" min="4" max="64"></label>
+        <label class="row2">Ölçek (Ω·m)
+          <span><input type="number" id="vmin" placeholder="oto" step="any"> – <input type="number" id="vmax" placeholder="oto" step="any"></span></label>
+        <label>Model gösterimi
+          <select id="mview"><option value="smooth">Yumuşatılmış</option><option value="blocks">Bloklar</option></select></label>
+        <label>Duyarlılık maskesi <input type="range" id="sensMask" min="0" max="0.2" step="0.005" value="0"></label>
+        <label class="chk"><input type="checkbox" id="showPoints" checked> Veri noktalarını göster</label>
+        <label class="chk"><input type="checkbox" id="showElec" checked> Elektrotları göster</label>
+        <label class="chk"><input type="checkbox" id="trueScale"> Gerçek ölçek (1:1)</label>
+        <label class="chk" title="Modelin sol-alt ve sağ-alt köşelerinde veri bulunmayan üçgen bölgeleri boş bırak (yapma kesit sınırından biraz geniş)"><input type="checkbox" id="cutCorners" checked> Model alt köşelerini kırp</label>
+        <label>Hatalı veri eşiği (%) <input type="number" id="trimPct" value="20" min="1" step="1"></label>
+      </div>
+      <div class="set-sec">
+        <button id="btnDefaults" class="wide">Varsayılanlara dön</button>
+      </div>
+    </aside>
+  </div>
+
+  <footer id="status">
+    <span id="stState">Hazır</span>
+    <span id="stProg"><span id="stBar"></span></span>
+    <span id="stMesh"></span>
+    <span class="spacer"></span>
+    <span id="stCursor"></span>
+  </footer>
+
+  <div id="tooltip"></div>
+  <div id="help" class="modal" hidden>
+    <div class="modal-body">
+      <h3>Kısayollar</h3>
+      <table>
+        <tr><td>↑ ↓</td><td>Dosyalarda gezin</td></tr>
+        <tr><td>Enter</td><td>Dosyayı aç / klasöre gir</td></tr>
+        <tr><td>Backspace</td><td>Üst klasör</td></tr>
+        <tr><td>Ctrl+F</td><td>Filtre</td></tr>
+        <tr><td>F5 · Ctrl+Enter</td><td>Ters çözümü başlat</td></tr>
+        <tr><td>Esc</td><td>Durdur / kapat</td></tr>
+        <tr><td>E</td><td>Veri ayıklama modu</td></tr>
+        <tr><td>← →</td><td>İterasyonlar arasında gezin (grafik üzerinde)</td></tr>
+        <tr><td>S</td><td>Ayarlar paneli</td></tr>
+        <tr><td>T</td><td>Açık / koyu tema</td></tr>
+        <tr><td>R</td><td>Renk ölçeğini ters çevir</td></tr>
+        <tr><td>Ctrl+O</td><td>Çalışma klasörü seç</td></tr>
+      </table>
+      <p class="muted">Yapma kesitte ayıklama modunda noktalara tıklayarak veriyi çıkarın/geri alın; sürükleyerek dikdörtgen seçim yapabilirsiniz.</p>
+      <button onclick="document.getElementById('help').hidden=true">Kapat</button>
+    </div>
+  </div>
+</div>
+<script src="colormaps.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

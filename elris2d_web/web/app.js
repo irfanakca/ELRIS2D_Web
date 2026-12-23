@@ -1,0 +1,989 @@
+"use strict";
+// ============================================================ durum
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+const LS = {
+  // eski sürümün ("ertinv.") kayıtlı ayarları da okunur
+  get(k, d) {
+    try {
+      let v = localStorage.getItem("elris2d." + k);
+      if (v === null) v = localStorage.getItem("ertinv." + k);
+      return v === null ? d : JSON.parse(v);
+    } catch { return d; }
+  },
+  set(k, v) { localStorage.setItem("elris2d." + k, JSON.stringify(v)); },
+};
+
+const PRESETS = {
+  standard: { max_iter: 7, damping0: 0.16, damping_min: 0.015, damping_decay: 0.4, depth_damping: 1.05, vh_ratio: 1,
+    constraint: "perturbation", data_norm: "L2", model_norm: "L2", jacobian: "full", conv_rel: 5 },
+  smooth: { max_iter: 8, damping0: 0.25, damping_min: 0.05, damping_decay: 0.5, depth_damping: 1.05, vh_ratio: 1,
+    constraint: "model", data_norm: "L2", model_norm: "L2", jacobian: "full", conv_rel: 3 },
+  robust: { max_iter: 8, damping0: 0.16, damping_min: 0.02, damping_decay: 0.5, depth_damping: 1.05, vh_ratio: 1,
+    constraint: "perturbation", data_norm: "L1", model_norm: "L1", jacobian: "full", conv_rel: 3 },
+  fast: { max_iter: 6, damping0: 0.16, damping_min: 0.015, damping_decay: 0.4, depth_damping: 1.05, vh_ratio: 1,
+    constraint: "perturbation", data_norm: "L2", model_norm: "L2", jacobian: "quasi", conv_rel: 5 },
+};
+const GRID_DEFAULTS = { first_layer: "", layer_factor: 1.1, depth_factor: 1.0, nodes_per_spacing: 4, half_width: false,
+  rho_min: "", rho_max: "", l1_cutoff: 0.05, l1_cutoff_model: 0.02, max_block_ratio: 10, trapezoid: false };
+
+const S = {
+  dir: null, entries: [], cur: -1, loadedPath: null,
+  data: null, mask: new Set(), job: null, polling: null,
+  hist: [], model: null, keep: null, sens: null, smooth: null, ip: null,
+  iter: 0, follow: true, gridCache: new Map(), editing: false,
+  results: {}, src: null,   // ters çözüm sonucu
+};
+const RES_FIELDS = ["hist", "model", "keep", "sens", "ip", "job"];
+function newResult(source) { return { source, hist: [], model: null, keep: null, sens: null, ip: null, job: null }; }
+function useResult(name) {
+  const r = S.results[name]; if (!r) return;
+  S.src = name;
+  RES_FIELDS.forEach((k) => (S[k] = r[k]));
+  S.iter = Math.max(0, S.hist.length - 1); S.follow = true;
+  const sl = $("#iterSlider"); sl.max = Math.max(0, S.hist.length - 1); sl.value = S.iter; sl.disabled = S.hist.length < 2;
+  $("#btnExport").disabled = !(S.job && !S.running);
+  $("#btnTrim").disabled = !S.hist.length;
+  $("#ipModelToggle").style.display = S.data && S.data.ip && S.ip ? "" : "none";
+}
+function setR(k, v) { S[k] = v; if (S.results.main) S.results.main[k] = v; }
+function resKey() { return "job:" + S.job; }
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+// ============================================================ yardımcılar
+async function api(url, body) {
+  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.statusText);
+  return j;
+}
+function log(msg, cls = "") {
+  const el = $("#log");
+  const d = document.createElement("div");
+  if (cls) d.className = cls;
+  d.textContent = new Date().toLocaleTimeString("tr-TR") + "  " + msg;
+  el.appendChild(d);
+  el.scrollTop = el.scrollHeight;
+}
+function status(msg) { $("#stState").textContent = msg; }
+function fmtNum(v) {
+  if (v === null || v === undefined || !isFinite(v)) return "–";
+  const a = Math.abs(v);
+  if (a >= 1000) return v.toFixed(0);
+  if (a >= 100) return v.toFixed(1);
+  if (a >= 10) return v.toFixed(2);
+  if (a >= 1) return v.toFixed(2);
+  return v.toPrecision(3);
+}
+function fmtSize(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + " MB" : (b / 1024).toFixed(1) + " KB"; }
+function niceTicks(lo, hi, n = 8) {
+  const span = hi - lo; if (!(span > 0)) return [lo];
+  const step0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= step0) || step0;
+  const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9 * span; v += step) out.push(+v.toFixed(10));
+  return out;
+}
+function interp1(xs, ys, x) {
+  if (!xs || !xs.length) return 0;
+  if (x <= xs[0]) return ys[0];
+  if (x >= xs[xs.length - 1]) return ys[ys.length - 1];
+  let lo = 0, hi = xs.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (xs[m] > x) hi = m; else lo = m; }
+  const f = (x - xs[lo]) / (xs[hi] - xs[lo]); return ys[lo] + f * (ys[hi] - ys[lo]);
+}
+
+// ============================================================ dosya gezgini
+async function initExplorer() {
+  const d = await api("/api/drives");
+  const sel = $("#drives");
+  sel.innerHTML = d.drives.map((x) => `<option>${x}</option>`).join("");
+  sel.onchange = () => browse(sel.value);
+  S.defaultDir = d.default;
+  showWorkDir();
+  await browse(LS.get("dir", workDir()));
+  renderRecent();
+}
+
+// Çalışma klasörü: ⌂ düğmesinin döndüğü, kullanıcının seçtiği veri klasörü
+function workDir() { return LS.get("workdir", S.defaultDir); }
+function showWorkDir() {
+  const w = workDir() || "";
+  $("#workdir").textContent = w; $("#workdirRow").title = "Çalışma klasörü: " + w + "\n⌂ buraya döner. 📂 Gözat ile seçin ya da şu anki klasörü ★ ile ayarlayın.";
+}
+function setWorkDir(p) { LS.set("workdir", p); showWorkDir(); }
+async function pickWorkDir() {
+  status("Klasör seçme penceresi açık…");
+  try {
+    const r = await api("/api/pickdir", { start: S.dir || workDir() });
+    if (r.path) { setWorkDir(r.path); await browse(r.path); log("Çalışma klasörü: " + r.path, "o"); }
+  } catch (e) { log(e.message, "e"); }
+  status("Hazır");
+}
+
+async function browse(path, selectName) {
+  let res;
+  try { res = await api("/api/browse?path=" + encodeURIComponent(path)); }
+  catch (e) { log(e.message, "e"); if (path !== S.defaultDir) return browse(S.defaultDir); return; }
+  S.dir = res.path; S.parent = res.parent;
+  LS.set("dir", S.dir);
+  $("#pathInput").value = S.dir;
+  const drv = S.dir.slice(0, 3).toUpperCase();
+  for (const o of $("#drives").options) if (o.value.toUpperCase() === drv) $("#drives").value = o.value;
+  S.allEntries = [
+    ...(res.parent ? [{ type: "up", name: "..", path: res.parent }] : []),
+    ...res.dirs.map((d) => ({ type: "dir", name: d.name, path: S.dir + (S.dir.endsWith(res.sep) ? "" : res.sep) + d.name })),
+    ...res.files.map((f) => ({ type: "file", ...f, path: S.dir + (S.dir.endsWith(res.sep) ? "" : res.sep) + f.name })),
+  ];
+  applyFilter(selectName);
+  $("#exFoot").textContent = `${res.dirs.length} klasör · ${res.files.length} veri dosyası`;
+}
+
+function applyFilter(selectName) {
+  const q = $("#filter").value.trim().toLowerCase();
+  S.entries = S.allEntries.filter((e) => {
+    if (e.type === "up") return !q;
+    if (q && !e.name.toLowerCase().includes(q) && !(e.array || "").toLowerCase().includes(q)) return false;
+    return true;
+  });
+  let idx = selectName ? S.entries.findIndex((e) => e.name === selectName) : -1;
+  if (idx < 0 && S.loadedPath) idx = S.entries.findIndex((e) => e.path === S.loadedPath);
+  S.cur = idx >= 0 ? idx : (S.entries.findIndex((e) => e.type === "file"));
+  renderList();
+}
+
+// ters yamuk (yapma kesit) biçiminde küçük renkli dosya ikonu
+const ERT_ICON = `<svg class="ert-ic" viewBox="0 0 18 14" width="18" height="14" aria-hidden="true">
+<defs><linearGradient id="ertg" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#2f6fd6"/><stop offset=".35" stop-color="#2fb7a8"/>
+<stop offset=".6" stop-color="#8cc63f"/><stop offset=".8" stop-color="#f2b134"/><stop offset="1" stop-color="#d9433b"/></linearGradient></defs>
+<path d="M1 2.2 H17 L11.6 12.4 H6.4 Z" fill="url(#ertg)" stroke="currentColor" stroke-width=".8" stroke-linejoin="round"/>
+<g fill="currentColor"><circle cx="3" cy="1.4" r=".8"/><circle cx="7" cy="1.4" r=".8"/><circle cx="11" cy="1.4" r=".8"/><circle cx="15" cy="1.4" r=".8"/></g></svg>`;
+
+function renderList() {
+  const el = $("#fileList");
+  el.innerHTML = S.entries.map((e, i) => {
+    const cls = ["fr", e.type === "file" ? "file" : "dir", i === S.cur ? "cur" : "", e.path === S.loadedPath ? "loaded" : ""].join(" ");
+    if (e.type !== "file")
+      return `<div class="${cls}" data-i="${i}"><span class="ic">${e.type === "up" ? "↰" : "▸"}</span><span class="nm">${e.name}</span><span></span></div>`;
+    const sub = [e.array, e.n ? e.n + " veri" : "", fmtSize(e.size)].filter(Boolean).join(" · ");
+    return `<div class="${cls}" data-i="${i}" title="${(e.title || "").replace(/"/g, "&quot;")}"><span class="ic">${ERT_ICON}</span><span class="nm">${e.name}</span>` +
+      `<span></span><div class="sub">${sub}</div></div>`;
+  }).join("");
+  scrollCurIntoView();
+}
+function scrollCurIntoView() {
+  const c = $("#fileList .fr.cur"); if (c) c.scrollIntoView({ block: "nearest" });
+}
+function setCur(i) {
+  if (!S.entries.length) return;
+  S.cur = Math.max(0, Math.min(S.entries.length - 1, i));
+  $$("#fileList .fr").forEach((r) => r.classList.toggle("cur", +r.dataset.i === S.cur));
+  scrollCurIntoView();
+}
+function openEntry(i) {
+  const e = S.entries[i]; if (!e) return;
+  if (e.type === "file") loadFile(e.path);
+  else { const from = e.type === "up" ? S.dir.split(/[\\/]/).filter(Boolean).pop() : null; browse(e.path, from); }
+}
+
+function addRecent(dir) {
+  let r = LS.get("recent", []).filter((x) => x !== dir);
+  r.unshift(dir); r = r.slice(0, 6); LS.set("recent", r); renderRecent();
+}
+function renderRecent() {
+  const r = LS.get("recent", []);
+  $("#recent").innerHTML = r.map((d) => `<span title="${d}" data-d="${d}">${d.split(/[\\/]/).filter(Boolean).pop() || d}</span>`).join("");
+}
+
+// ============================================================ veri yükle
+async function loadFile(path) {
+  if (S.job && S.running) { log("Önce çalışan ters çözümü durdurun.", "w"); return; }
+  status("Yükleniyor…");
+  let d;
+  try { d = await api("/api/load", { path }); }
+  catch (e) { log(e.message, "e"); status("Hata"); return; }
+  S.data = d; S.loadedPath = path; S.mask = new Set(LS.get("mask:" + path, []));
+  resetResults();
+  addRecent(S.dir);
+  const li = S.entries.findIndex((e) => e.path === path);
+  if (li >= 0) S.cur = li;
+  renderList();
+  $("#fileTitle").textContent = d.name + (d.title ? "  —  " + d.title : "");
+  const ex = d.electrodes;
+  $("#fileMeta").textContent = `${d.array} · ${d.n} veri · ${ex.length} elektrot · a=${d.unit} · x: ${fmtNum(ex[0])} … ${fmtNum(ex[ex.length - 1])}` +
+    (d.topo ? " · topografya" : "") + (d.ip ? " · IP" : "");
+  $("#warnings").textContent = (d.warnings || []).join("  ");
+  $("#ipToggle").style.display = d.ip ? "" : "none";
+  $("#ipModelToggle").style.display = "none";
+  document.querySelector('input[name=dtype][value=rho]').checked = true;
+  document.querySelector('input[name=mtype][value=rho]').checked = true;
+  $("#btnRun").disabled = false;
+  updateMaskButtons();
+  status("Hazır");
+  log(`${d.name} yüklendi (${d.n} veri, ${d.array})`);
+  drawAll();
+}
+function resetResults() {
+  S.results = {}; S.src = null;
+  S.hist = []; S.model = null; S.keep = null; S.sens = null; S.smooth = null; S.ip = null; S.iter = 0; S.job = null;
+  S.gridCache.clear();
+  $("#iterSlider").max = 0; $("#iterSlider").disabled = true; $("#iterLabel").textContent = "–";
+  $("#btnExport").disabled = true; $("#btnTrim").disabled = true;
+  $("#calcInfo").textContent = ""; $("#modelInfo").textContent = ""; $("#stMesh").textContent = "";
+  $("#stBar").style.width = "0";
+}
+
+// ============================================================ ayarlar
+function readOpts() {
+  const o = {};
+  $$("[data-opt]").forEach((el) => {
+    const k = el.dataset.opt;
+    if (el.type === "checkbox") o[k] = el.checked;
+    else if (el.type === "number") o[k] = el.value === "" ? null : +el.value;
+    else o[k] = el.value;
+  });
+  return o;
+}
+function writeOpts(o) {
+  $$("[data-opt]").forEach((el) => {
+    const k = el.dataset.opt; if (!(k in o)) return;
+    if (el.type === "checkbox") el.checked = !!o[k];
+    else el.value = o[k] === null || o[k] === undefined ? "" : o[k];
+  });
+}
+function setPreset(name) {
+  writeOpts(PRESETS[name]);
+  $$(".presets button").forEach((b) => b.classList.toggle("on", b.dataset.preset === name));
+  LS.set("preset", name); LS.set("opts", readOpts());
+}
+function viewOpts() {
+  return {
+    cmap: $("#cmap").value, cmapRev: $("#cmapRev").checked, ncol: Math.max(2, +$("#ncolors").value || 17),
+    vmin: $("#vmin").value === "" ? null : +$("#vmin").value, vmax: $("#vmax").value === "" ? null : +$("#vmax").value,
+    mview: $("#mview").value, sens: +$("#sensMask").value, points: $("#showPoints").checked,
+    elec: $("#showElec").checked, trueScale: $("#trueScale").checked, cutCorners: $("#cutCorners").checked,
+  };
+}
+const VIEW_IDS = ["cmap", "cmapRev", "ncolors", "vmin", "vmax", "mview", "sensMask", "showPoints", "showElec", "trueScale", "trimPct", "cutCorners"];
+function syncRevBtn() { $("#btnRevCmap").classList.toggle("on", $("#cmapRev").checked); }
+function saveView() { const v = {}; VIEW_IDS.forEach((id) => { const e = $("#" + id); v[id] = e.type === "checkbox" ? e.checked : e.value; }); LS.set("view", v); }
+function loadView() { const v = LS.get("view", {}); VIEW_IDS.forEach((id) => { if (id in v) { const e = $("#" + id); if (e.type === "checkbox") e.checked = v[id]; else e.value = v[id]; } }); }
+
+// ============================================================ ters çözüm
+async function runInversion() {
+  if (!S.data || S.running) return;
+  S.results.main = newResult("main");
+  useResult("main");
+  $("#iterSlider").disabled = true; $("#btnExport").disabled = true; $("#btnTrim").disabled = true;
+  $("#calcInfo").textContent = ""; $("#modelInfo").textContent = ""; $("#stBar").style.width = "0";
+  const opts = readOpts();
+  LS.set("opts", opts);
+  S.running = true; S.follow = true;
+  $("#btnRun").disabled = true; $("#btnStop").disabled = false;
+  status("Ağ kuruluyor…");
+  log(`Ters çözüm başladı (${S.mask.size ? S.mask.size + " veri çıkarıldı, " : ""}${opts.constraint === "model" ? "pürüzsüz model" : "klasik"}, ${opts.data_norm}/${opts.model_norm}, Jacobian: ${opts.jacobian})`);
+  try {
+    const r = await api("/api/invert", { path: S.loadedPath, options: opts, mask: [...S.mask] });
+    setR("job", r.job); S.t0 = performance.now();
+    poll();
+  } catch (e) { log(e.message, "e"); finishRun(); }
+}
+async function poll() {
+  if (!S.job) return;
+  let r;
+  try { r = await api(`/api/job/${S.job}?since=${S.hist.length}`); }
+  catch (e) { log(e.message, "e"); finishRun(); return; }
+  if (r.model && !S.model) {
+    setR("model", prepModel(r.model)); setR("keep", r.keep);
+    if (r.mesh) $("#stMesh").textContent = `Ağ ${r.mesh.nx}×${r.mesh.nz} (${r.mesh.nodes} düğüm) · ${S.model.nb} blok · ${r.mesh.k} dalga sayısı`;
+  }
+  if (r.history && r.history.length) {
+    for (const h of r.history) {
+      S.hist.push(h);
+      log(h.it === 0 ? `Başlangıç RMS = ${h.rms.toFixed(2)} %` :
+        `İterasyon ${h.it}: RMS = ${h.rms.toFixed(2)} %  (λ=${h.lam.toFixed(3)}${h.step < 1 ? ", adım " + h.step.toFixed(2) : ""}, ${h.time.toFixed(2)} s)`);
+    }
+    const sl = $("#iterSlider");
+    sl.max = S.hist.length - 1; sl.disabled = false;
+    if (S.follow) S.iter = S.hist.length - 1;
+    sl.value = S.iter;
+    const mx = +readOpts().max_iter || 7;
+    $("#stBar").style.width = Math.min(100, (S.hist.length - 1) / mx * 100) + "%";
+    status(`Çalışıyor – iterasyon ${S.hist.length - 1}`);
+    drawAll();
+  }
+  if (r.status === "hata") { log("HATA: " + r.error, "e"); finishRun(); return; }
+  if (r.status === "bitti" || r.status === "iptal") {
+    setR("sens", r.sens); setR("ip", r.ip);
+    const dt = ((performance.now() - S.t0) / 1000).toFixed(2);
+    const last = S.hist[S.hist.length - 1];
+    log(`${r.status === "iptal" ? "Durduruldu" : "Tamamlandı"}: ${S.hist.length - 1} iterasyon, RMS ${last.rms.toFixed(2)} %, toplam ${dt} s`, "o");
+    if (S.ip) { log(`IP ters çözümü: RMS ${S.ip.rms.toFixed(3)} ${S.data.ip_unit}`, "o"); $("#ipModelToggle").style.display = ""; }
+    $("#stBar").style.width = "100%";
+    finishRun();
+    const keepIter = S.iter;
+    useResult("main"); S.iter = keepIter; $("#iterSlider").value = S.iter;
+    $("#btnExport").disabled = false; $("#btnTrim").disabled = false;
+    drawAll();
+    return;
+  }
+  S.polling = setTimeout(poll, 200);
+}
+function finishRun() {
+  S.running = false;
+  $("#btnRun").disabled = !S.data; $("#btnStop").disabled = true;
+  status("Hazır");
+}
+async function stopInversion() { if (S.job && S.running) { await api(`/api/job/${S.job}/cancel`, {}); log("Durdurma istendi…", "w"); } }
+
+function prepModel(m) {
+  // genel katman yapısı: z0'a göre grupla, x'e göre sırala
+  const byZ = new Map();
+  for (let i = 0; i < m.nblocks; i++) {
+    const k = m.z0[i].toFixed(6);
+    if (!byZ.has(k)) byZ.set(k, { z0: m.z0[i], z1: m.z1[i], idx: [] });
+    byZ.get(k).idx.push(i);
+  }
+  const layers = [...byZ.values()].sort((a, b) => a.z0 - b.z0);
+  for (const L of layers) { L.idx.sort((a, b) => m.x0[a] - m.x0[b]); L.x1 = L.idx.map((i) => m.x1[i]); }
+  return { ...m, nb: m.nblocks, layers, nl: layers.length, zb: layers[layers.length - 1].z1 };
+}
+// (x, derinlik) -> blok; katman kenarlarının dışında en yakın kenar bloğu (model kenarlara uzar)
+function blockAt(m, x, depth) {
+  if (depth < 0 || depth > m.zb) return -1;
+  let lo = 0, hi = m.nl - 1;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (m.layers[mid].z1 < depth) lo = mid + 1; else hi = mid; }
+  const L = m.layers[lo], a = L.x1;
+  let i = 0, j = a.length - 1;
+  if (x >= a[j]) return L.idx[j];
+  while (i < j) { const mid = (i + j) >> 1; if (a[mid] < x) i = mid + 1; else j = mid; }
+  return L.idx[i];
+}
+
+// ============================================================ veri ayıklama
+function updateMaskButtons() {
+  $("#btnResetMask").disabled = S.mask.size === 0;
+  $("#measInfo").textContent = S.data ? (S.mask.size ? `${S.data.n - S.mask.size}/${S.data.n} veri (${S.mask.size} çıkarıldı)` : `${S.data.n} veri`) : "";
+  if (S.loadedPath) LS.set("mask:" + S.loadedPath, [...S.mask]);
+}
+function trimBad() {
+  const h = S.hist[S.iter]; if (!h || !S.keep) return;
+  const pct = +$("#trimPct").value || 20; let n = 0;
+  S.keep.forEach((di, j) => {
+    const e = Math.abs((h.calc[j] - S.data.rho[di]) / S.data.rho[di] * 100);
+    if (e > pct) { S.mask.add(di); n++; }
+  });
+  updateMaskButtons(); drawAll();
+  log(`${n} veri (hata > %${pct}) çıkarıldı. Ters çözümü yeniden çalıştırın (F5).`, n ? "w" : "");
+}
+
+// ============================================================ çizim altyapısı
+const PAD = { l: 58, r: 14, t: 6, b: 20 };
+function setupCanvas(cv) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h, dpr };
+}
+function frame(cv, xr, yr, opts = {}) {
+  const { ctx, w, h, dpr } = setupCanvas(cv);
+  let pw = w - PAD.l - PAD.r, ph = h - PAD.t - PAD.b;
+  let x0 = PAD.l, y0 = PAD.t;
+  if (opts.trueScale) {
+    // 1:1 — x ve y aynı piksel/metre; üç panelde ortak ölçek (S.trueScale), yatayda ortala.
+    // yr kot ekseninde ters (üst > alt) olabilir: mutlak aralık kullanılır.
+    const dx = Math.abs(xr[1] - xr[0]), dy = Math.abs(yr[1] - yr[0]);
+    const s = Math.min(S.trueScale || Infinity, pw / dx, ph / dy);
+    if (s > 0 && isFinite(s)) {
+      const pw2 = dx * s, ph2 = dy * s;
+      x0 += (pw - pw2) / 2;
+      pw = pw2; ph = ph2;
+    }
+  }
+  const F = {
+    ctx, w, h, dpr, x0, y0, pw, ph, xr, yr,
+    X: (x) => x0 + (x - xr[0]) / (xr[1] - xr[0]) * pw,
+    Y: (y) => y0 + (y - yr[0]) / (yr[1] - yr[0]) * ph,   // yr[0] üstte
+    ix: (px) => xr[0] + (px - x0) / pw * (xr[1] - xr[0]),
+    iy: (py) => yr[0] + (py - y0) / ph * (yr[1] - yr[0]),
+  };
+  cv._frame = F;
+  return F;
+}
+function axes(F, ylabel, elevMode) {
+  const { ctx } = F;
+  ctx.strokeStyle = css("--line2"); ctx.lineWidth = 1;
+  ctx.strokeRect(F.x0 + 0.5, F.y0 + 0.5, F.pw, F.ph);
+  ctx.fillStyle = css("--fg2"); ctx.font = "11px Segoe UI"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const t of niceTicks(F.xr[0], F.xr[1], Math.max(3, F.pw / 80))) {
+    const x = F.X(t); ctx.fillRect(x, F.y0 + F.ph, 1, 4); ctx.fillText(fmtNum(t), x, F.y0 + F.ph + 5);
+  }
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  const lo = Math.min(F.yr[0], F.yr[1]), hi = Math.max(F.yr[0], F.yr[1]);
+  for (const t of niceTicks(lo, hi, Math.max(2, F.ph / 35))) {
+    const y = F.Y(t); ctx.fillRect(F.x0 - 4, y, 4, 1); ctx.fillText(fmtNum(t), F.x0 - 6, y);
+  }
+  ctx.save(); ctx.translate(12, F.y0 + F.ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
+  ctx.fillText(ylabel, 0, 0); ctx.restore();
+}
+function colorScale(vo) {
+  // ortak log ölçek
+  let lo = vo.vmin, hi = vo.vmax;
+  if (lo === null || hi === null) {
+    const vals = [];
+    if (S.data) for (let i = 0; i < S.data.n; i++) if (!S.mask.has(i)) vals.push(S.data.rho[i]);
+    const h = S.hist[S.iter]; if (h && S.model) vals.push(...h.rho);
+    const lv = vals.filter((v) => v > 0).map(Math.log10).sort((a, b) => a - b);
+    const q = (p) => lv[Math.min(lv.length - 1, Math.max(0, Math.round(p * (lv.length - 1))))];
+    if (lo === null) lo = Math.pow(10, q(0.01));
+    if (hi === null) hi = Math.pow(10, q(0.99));
+  }
+  if (!(hi > lo)) hi = lo * 1.1 + 1e-9;
+  const L0 = Math.log10(Math.max(lo, 1e-9)), L1 = Math.log10(Math.max(hi, lo * 1.0001));
+  const lut = makeLUT(vo.cmap, vo.ncol, vo.cmapRev);
+  return { L0, L1, lut, ncol: vo.ncol, log: true,
+    idx(lv) { let k = Math.floor((lv - L0) / (L1 - L0) * this.ncol); return k < 0 ? 0 : k >= this.ncol ? this.ncol - 1 : k; } };
+}
+function linScale(lo, hi, cmap, ncol, reverse = false) {
+  const lut = makeLUT(cmap, ncol, reverse);
+  return { L0: lo, L1: hi, lut, ncol, log: false,
+    idx(v) { let k = Math.floor((v - lo) / (hi - lo) * ncol); return k < 0 ? 0 : k >= ncol ? ncol - 1 : k; } };
+}
+function sampleGrid(g, x, z) {
+  const fx = (x - g.x0) / (g.x1 - g.x0) * (g.nx - 1), fz = (z - g.z0) / (g.z1 - g.z0) * (g.nz - 1);
+  if (fx < 0 || fz < 0 || fx > g.nx - 1 || fz > g.nz - 1) return NaN;
+  const i = Math.min(g.nx - 2, Math.floor(fx)), j = Math.min(g.nz - 2, Math.floor(fz));
+  const a = fx - i, b = fz - j, d = g.log10;
+  const v00 = d[j * g.nx + i], v10 = d[j * g.nx + i + 1], v01 = d[(j + 1) * g.nx + i], v11 = d[(j + 1) * g.nx + i + 1];
+  if (v00 === null || v10 === null || v01 === null || v11 === null) {
+    const n = [[v00, (1 - a) * (1 - b)], [v10, a * (1 - b)], [v01, (1 - a) * b], [v11, a * b]].filter((t) => t[0] !== null);
+    if (!n.length) return NaN;
+    const w = n.reduce((s, t) => s + t[1], 0); if (w < 0.25) return NaN;
+    return n.reduce((s, t) => s + t[0] * t[1], 0) / w;
+  }
+  return (1 - b) * ((1 - a) * v00 + a * v10) + b * ((1 - a) * v01 + a * v11);
+}
+// piksel bazlı boyama: fn(x, y) -> değer (scale uzayında) veya NaN.
+// Görüntü ekran dışı tuvalde üretilir ve (varsa) kırpma çokgeniyle kenar yumuşatmalı çizilir.
+const _off = document.createElement("canvas");
+function paint(F, fn, sc, alphaFn, clipPoly) {
+  const { ctx, dpr } = F;
+  const W = Math.max(1, Math.round(F.pw * dpr)), H = Math.max(1, Math.round(F.ph * dpr));
+  _off.width = W; _off.height = H;
+  const octx = _off.getContext("2d");
+  const img = octx.createImageData(W, H), px = img.data;
+  for (let j = 0; j < H; j++) {
+    const y = F.iy(F.y0 + (j + 0.5) / dpr);
+    for (let i = 0; i < W; i++) {
+      const x = F.ix(F.x0 + (i + 0.5) / dpr);
+      const v = fn(x, y);
+      if (!isFinite(v)) continue;
+      const c = sc.lut[sc.idx(v)], o = (j * W + i) * 4;
+      px[o] = c[0]; px[o + 1] = c[1]; px[o + 2] = c[2];
+      px[o + 3] = alphaFn ? alphaFn(x, y) : 255;
+    }
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(F.x0, F.y0, F.pw, F.ph);
+  ctx.clip();
+  if (clipPoly && clipPoly.length > 2) {
+    ctx.beginPath();
+    clipPoly.forEach(([x, y], i) => (i ? ctx.lineTo(F.X(x), F.Y(y)) : ctx.moveTo(F.X(x), F.Y(y))));
+    ctx.closePath(); ctx.clip();
+  }
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(_off, F.x0, F.y0, F.pw, F.ph);
+  ctx.restore();
+}
+// yapma kesit kırpma çokgeni: veri noktalarının dışbükey örtüsü (sunucudan)
+function hullPoly(g) { return g && g.clip ? g.clip : null; }
+
+// ============================================================ paneller
+function dataRange() {
+  // tüm paneller ilk-son elektrot aralığında hizalı
+  const ex = S.data.electrodes;
+  return [ex[0], ex[ex.length - 1]];
+}
+function topoFn() {
+  const t = S.data && S.data.topo; if (!t) return null;
+  const s = [...t].sort((a, b) => a[0] - b[0]);
+  const xs = s.map((p) => p[0]), zs = s.map((p) => p[1]);
+  return (x) => interp1(xs, zs, x);
+}
+
+async function getGrid(key, x, z, v, log = true) {
+  if (S.gridCache.has(key)) return S.gridCache.get(key);
+  const p = api("/api/grid", { x, z, v, log }).catch(() => null);
+  S.gridCache.set(key, p);
+  const g = await p; S.gridCache.set(key, g); return g;
+}
+
+let drawSeq = 0;
+async function drawAll() {
+  const seq = ++drawSeq;
+  if (!S.data) { ["#pMeas", "#pCalc", "#pModel"].forEach((id) => setupCanvas($(id + " canvas"))); drawLegend(null); drawRMS(); drawHist(); return; }
+  const vo = viewOpts();
+  const dtype = document.querySelector("input[name=dtype]:checked").value;
+  const mtype = document.querySelector("input[name=mtype]:checked").value;
+  const sc = colorScale(vo);
+  S.trueScale = vo.trueScale ? sharedTrueScale() : null;
+  // IP ölçeği
+  let scIP = null;
+  if (S.data.ip && (dtype === "ip" || mtype === "ip")) {
+    const vals = S.data.ip.filter((v) => isFinite(v));
+    if (S.ip) vals.push(...S.ip.m);
+    const sorted = vals.slice().sort((a, b) => a - b);
+    scIP = linScale(Math.max(0, sorted[Math.floor(0.01 * (sorted.length - 1))]), sorted[Math.floor(0.99 * (sorted.length - 1))] || 1, vo.cmap, vo.ncol, vo.cmapRev);
+  }
+  await drawMeasured(seq, vo, dtype === "ip" ? scIP : sc, dtype);
+  if (seq !== drawSeq) return;
+  await drawCalc(seq, vo, sc);
+  if (seq !== drawSeq) return;
+  await drawModel(seq, vo, mtype === "ip" && S.ip ? scIP : sc, mtype);
+  drawLegend(dtype === "ip" || (mtype === "ip" && S.ip) ? scIP : sc, scIP && (dtype === "ip" || mtype === "ip") ? S.data.ip_unit : "Ω·m");
+  drawRMS(); drawHist();
+}
+
+async function drawMeasured(seq, vo, sc, dtype) {
+  const d = S.data, cv = $("#pMeas canvas");
+  const xr = dataRange(), zmax = Math.max(...d.depth) * 1.08;
+  const isIP = dtype === "ip";
+  const vals = isIP ? d.ip : d.rho;
+  const keepIdx = []; for (let i = 0; i < d.n; i++) if (!S.mask.has(i) && (!isIP || isFinite(vals[i]))) keepIdx.push(i);
+  const key = `meas:${dtype}:${[...S.mask].sort().join(",")}`;
+  const g = await getGrid(key, keepIdx.map((i) => d.x[i]), keepIdx.map((i) => d.depth[i]), keepIdx.map((i) => vals[i]), !isIP);
+  if (seq !== drawSeq) return;
+  const F = frame(cv, xr, [0, zmax], { trueScale: vo.trueScale });
+  if (g) paint(F, (x, z) => sampleGrid(g, x, z), sc, null, hullPoly(g));
+  axes(F, "Yapma derinlik", false);
+  if (vo.points) drawPoints(F, d, true);
+  if (vo.elec) drawElectrodes(F, d.electrodes, 0);
+  cv._kind = "meas";
+}
+function drawPoints(F, d, withMask) {
+  const { ctx } = F;
+  const pc = css("--pt");
+  for (let i = 0; i < d.n; i++) {
+    const x = F.X(d.x[i]), y = F.Y(d.depth[i]);
+    if (withMask && S.mask.has(i)) {
+      ctx.strokeStyle = "#ff3b3b"; ctx.lineWidth = 1.6; ctx.beginPath();
+      ctx.moveTo(x - 3.5, y - 3.5); ctx.lineTo(x + 3.5, y + 3.5); ctx.moveTo(x + 3.5, y - 3.5); ctx.lineTo(x - 3.5, y + 3.5); ctx.stroke();
+    } else { ctx.fillStyle = pc; ctx.fillRect(x - 1, y - 1, 2.2, 2.2); }
+  }
+}
+function drawElectrodes(F, ex, yv, elevFn) {
+  const { ctx } = F; ctx.fillStyle = css("--elec");
+  for (const x of ex) {
+    const px = F.X(x), py = F.Y(elevFn ? elevFn(x) : yv);
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px - 3, py - 6); ctx.lineTo(px + 3, py - 6); ctx.closePath(); ctx.fill();
+  }
+}
+
+function calcFull(h) {
+  // keep indekslerinden tam diziye
+  const out = new Array(S.data.n).fill(NaN);
+  if (!h || !S.keep) return out;
+  S.keep.forEach((di, j) => { out[di] = h.calc[j]; });
+  return out;
+}
+
+async function drawCalc(seq, vo, sc) {
+  const d = S.data, cv = $("#pCalc canvas");
+  const xr = dataRange(), zmax = Math.max(...d.depth) * 1.08;
+  const F = frame(cv, xr, [0, zmax], { trueScale: vo.trueScale });
+  const h = S.hist[S.iter];
+  if (!h || !S.keep) { axes(F, "Yapma derinlik"); $("#calcInfo").textContent = ""; cv._kind = "calc"; return; }
+  const calc = calcFull(h);
+  const misfit = $("#showMisfit").checked;
+  const xs = S.keep.map((i) => d.x[i]), zs = S.keep.map((i) => d.depth[i]);
+  let g, scale = sc;
+  if (misfit) {
+    const v = S.keep.map((i) => (calc[i] - d.rho[i]) / d.rho[i] * 100);
+    const m = Math.max(5, Math.ceil(Math.max(...v.map(Math.abs)) / 5) * 5);
+    scale = linScale(-m, m, "spectral", 16);
+    g = await getGrid(`mis:${resKey()}:${S.iter}`, xs, zs, v, false);
+  } else {
+    g = await getGrid(`calc:${resKey()}:${S.iter}`, xs, zs, S.keep.map((i) => calc[i]), true);
+  }
+  if (seq !== drawSeq) return;
+  if (g) paint(F, (x, z) => sampleGrid(g, x, z), scale, null, hullPoly(g));
+  axes(F, "Yapma derinlik");
+  if (vo.points) drawPoints(F, d, false);
+  if (vo.elec) drawElectrodes(F, d.electrodes, 0);
+  $("#calcInfo").textContent = `iterasyon ${h.it} · RMS ${fmtRms(h.rms)}` + (misfit ? ` · renk: % fark (±${scale.L1})` : "");
+  cv._kind = "calc"; cv._misScale = misfit ? scale : null;
+}
+
+// Modelin sol/sağ kenarı (derinliğin fonksiyonu): yapma kesit örtüsünün
+// eğiminden biraz daha dik (geniş) bir doğru; köşelerde veri olmayan üçgenler kalır
+function modelSides(xr, zb) {
+  const d = S.data, WID = 0.7;              // <1: yapma kesitten geniş
+  let sL = Infinity, sR = Infinity;
+  for (let i = 0; i < d.n; i++) {
+    const z = d.depth[i]; if (!(z > 0) || S.mask.has(i)) continue;
+    sL = Math.min(sL, (d.x[i] - xr[0]) / z);
+    sR = Math.min(sR, (xr[1] - d.x[i]) / z);
+  }
+  if (!isFinite(sL)) sL = 0; if (!isFinite(sR)) sR = 0;
+  sL = Math.max(0, sL) * WID; sR = Math.max(0, sR) * WID;
+  // tabanda en az açıklığın %20'si kalsın
+  const span = xr[1] - xr[0], room = 0.8 * span, need = (sL + sR) * zb;
+  if (need > room) { const f = room / need; sL *= f; sR *= f; }
+  return [(z) => xr[0] + sL * z, (z) => xr[1] - sR * z];
+}
+
+// model panelinin düşey aralığı: düz yüzeyde derinlik, topografyada kot (üst > alt)
+function modelYRange(xr) {
+  const d = S.data, tf = topoFn(), m = S.model;
+  const zb = m ? m.zb : Math.max(...d.depth) * 1.2;
+  if (tf) {
+    const xsamp = []; for (let i = 0; i <= 100; i++) xsamp.push(tf(xr[0] + i / 100 * (xr[1] - xr[0])));
+    const top = Math.max(...xsamp), bot = Math.min(...xsamp) - zb;
+    return { zb, yr: [top + 0.03 * (top - bot), bot], depthOf: (x, y) => tf(x) - y };
+  }
+  return { zb, yr: [0, zb], depthOf: (x, y) => y };
+}
+// gerçek ölçekte üç panelin ortak piksel/metre değeri (en dar sığan panel belirler)
+function sharedTrueScale() {
+  const xr = dataRange(), dx = Math.abs(xr[1] - xr[0]);
+  const zp = Math.max(...S.data.depth) * 1.08;
+  let s = Infinity;
+  for (const [id, dy] of [["#pMeas", zp], ["#pCalc", zp], ["#pModel", Math.abs(modelYRange(xr).yr[1] - modelYRange(xr).yr[0])]]) {
+    const cv = $(id + " canvas");
+    const pw = cv.clientWidth - PAD.l - PAD.r, ph = cv.clientHeight - PAD.t - PAD.b;
+    if (pw > 0 && ph > 0 && dy > 0) s = Math.min(s, pw / dx, ph / dy);
+  }
+  return isFinite(s) ? s : null;
+}
+
+async function drawModel(seq, vo, sc, mtype) {
+  const d = S.data, cv = $("#pModel canvas");
+  const xr = dataRange();
+  const tf = topoFn();
+  const m = S.model, h = S.hist[S.iter];
+  const { zb, yr, depthOf } = modelYRange(xr);
+  const F = frame(cv, xr, yr, { trueScale: vo.trueScale });
+  if (!m || !h) { axes(F, tf ? "Kot (m)" : "Derinlik (m)"); $("#modelInfo").textContent = ""; cv._kind = "model"; cv._depthOf = depthOf; return; }
+  // IP modeli son iterasyonun özdirenç modelinden hesaplanır
+  const ipVals = h.ip || (S.ip && S.ip.m);
+  const isIP = mtype === "ip" && !!ipVals;
+  const vals = isIP ? ipVals : h.rho;
+  const lv = isIP ? vals : vals.map(Math.log10);
+  let fn;
+  if (vo.mview === "smooth") {
+    const key = `${resKey()}:model:${isIP ? "ip" : "rho"}:${h.ip || !isIP ? S.iter : "son"}`;
+    let g = S.gridCache.get(key);
+    if (g === undefined) {
+      g = await api("/api/smooth", { model: { x0: m.x0, x1: m.x1, z0: m.z0, z1: m.z1 }, v: vals, xr, linear: !!isIP }).catch(() => null);
+      S.gridCache.set(key, g);
+    }
+    if (seq !== drawSeq) return;
+    if (g) fn = (x, y) => { const dz = depthOf(x, y); return dz < 0 ? NaN : sampleGrid(g, x, Math.min(dz, g.z1)); };
+  }
+  if (!fn) fn = (x, y) => { const b = blockAt(m, x, depthOf(x, y)); return b < 0 ? NaN : lv[b]; };
+  let alphaFn = null;
+  if (vo.sens > 0 && S.sens) alphaFn = (x, y) => { const b = blockAt(m, x, depthOf(x, y)); return b >= 0 && S.sens[b] < vo.sens ? 70 : 255; };
+  // kırpma: üstte ilk-son elektrot arası; alt köşeler isteğe bağlı olarak
+  // yapma kesit sınırından biraz geniş eğik kenarlarla kesilir
+  const [xl, xrr] = vo.cutCorners ? modelSides(xr, zb) : [() => xr[0], () => xr[1]];
+  const N = 120, top = tf || (() => 0), sgn = tf ? -1 : 1; // tf: kot (yukarı +), değilse derinlik (aşağı +)
+  const clip = [];
+  for (let i = 0; i <= 200; i++) { const x = xr[0] + i / 200 * (xr[1] - xr[0]); clip.push([x, top(x)]); }
+  for (let i = 0; i <= N; i++) { const z = zb * i / N, x = xrr(z); clip.push([x, top(x) + sgn * z]); }
+  for (let i = N; i >= 0; i--) { const z = zb * i / N, x = xl(z); clip.push([x, top(x) + sgn * z]); }
+  paint(F, fn, sc, alphaFn, clip);
+  axes(F, tf ? "Kot (m)" : "Derinlik (m)");
+  if (vo.elec) drawElectrodes(F, d.electrodes, 0, tf || null);
+  if (tf) { // yüzey çizgisi
+    const { ctx } = F; ctx.strokeStyle = css("--fg2"); ctx.lineWidth = 1; ctx.beginPath();
+    for (let i = 0; i <= 200; i++) { const x = xr[0] + i / 200 * (xr[1] - xr[0]); const px = F.X(x), py = F.Y(tf(x)); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+    ctx.stroke();
+  }
+  $("#iterLabel").textContent = `${h.it} / ${S.hist[S.hist.length - 1].it}`;
+  $("#modelInfo").textContent = (isIP ? `IP` + (S.ip && isFinite(S.ip.rms) ? ` · RMS ${S.ip.rms.toFixed(3)}` : "") : `iterasyon ${h.it} · RMS ${fmtRms(h.rms)} · ${m.nb} blok · ${m.nl} katman`);
+  cv._kind = "model"; cv._depthOf = depthOf; cv._vals = vals; cv._isIP = isIP;
+}
+
+function drawLegend(sc, unit = "Ω·m") {
+  const cv = $("#legendCanvas");
+  const { ctx, w, h } = setupCanvas(cv);
+  if (!sc) return;
+  const x0 = PAD.l + 120, x1 = w - PAD.r - 20, bw = (x1 - x0) / sc.ncol;
+  ctx.font = "11px Segoe UI"; ctx.fillStyle = css("--fg2"); ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  ctx.fillText(sc.log ? `Özdirenç (${unit})` : `Yüklenebilirlik (${unit})`, PAD.l, 14);
+  for (let i = 0; i < sc.ncol; i++) {
+    const c = sc.lut[i]; ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`;
+    ctx.fillRect(x0 + i * bw, 6, Math.ceil(bw), 14);
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillStyle = css("--fg");
+  const every = Math.max(1, Math.ceil(sc.ncol / Math.max(2, (x1 - x0) / 48)));
+  for (let i = 0; i <= sc.ncol; i += every) {
+    const v = sc.L0 + i / sc.ncol * (sc.L1 - sc.L0);
+    ctx.fillText(fmtNum(sc.log ? Math.pow(10, v) : v), x0 + i * bw, 24);
+  }
+}
+
+function fmtRms(v) { return v === null || v === undefined || !isFinite(v) ? "–" : v.toFixed(2) + " %"; }
+function drawRMS() {
+  const cv = $("#rmsChart"); const { ctx, w, h } = setupCanvas(cv);
+  if (!S.hist.length) return;
+  const acc = css("--acc"), fg = css("--fg"), fg2 = css("--fg2"), fg3 = css("--fg3"), line = css("--line");
+  const pl = 34, pr = 10, pt = 8, pb = 18;
+  // x ekseni = iterasyon numarası (0 = başlangıç modeli)
+  const pts = S.hist.map((p) => [p.it, p.rms]).filter((p) => p[1] !== null && isFinite(p[1]));
+  const allX = pts.map((p) => p[0]), allY = pts.map((p) => p[1]);
+  const xmax = Math.max(2, ...allX), mx = Math.max(...allY) * 1.08;
+  const X = (i) => pl + i / xmax * (w - pl - pr), Y = (v) => pt + (1 - v / mx) * (h - pt - pb);
+  ctx.strokeStyle = line; ctx.fillStyle = fg3; ctx.font = "10px Segoe UI"; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (const t of niceTicks(0, mx, 4)) { ctx.beginPath(); ctx.moveTo(pl, Y(t)); ctx.lineTo(w - pr, Y(t)); ctx.stroke(); ctx.fillText(fmtNum(t), pl - 4, Y(t)); }
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (let i = 0; i <= xmax; i++) ctx.fillText(i, X(i), h - pb + 4);
+  ctx.strokeStyle = acc; ctx.lineWidth = 2; ctx.beginPath();
+  pts.forEach(([i, v], k) => (k ? ctx.lineTo(X(i), Y(v)) : ctx.moveTo(X(i), Y(v)))); ctx.stroke();
+  const curIt = S.hist[S.iter] ? S.hist[S.iter].it : -1;
+  pts.forEach(([i, v]) => { ctx.fillStyle = i === curIt ? fg : acc; ctx.beginPath(); ctx.arc(X(i), Y(v), i === curIt ? 4 : 3, 0, 7); ctx.fill(); });
+  const cur = S.hist[S.iter]; ctx.fillStyle = fg; ctx.textAlign = "right"; ctx.font = "11px Segoe UI";
+  if (cur) ctx.fillText(`RMS ${fmtRms(cur.rms)}`, w - pr, pt);
+  cv._pts = S.hist.map((p) => X(p.it));
+}
+
+function drawHist() {
+  const cv = $("#histChart"); const { ctx, w, h } = setupCanvas(cv);
+  const hh = S.hist[S.iter]; if (!hh || !S.keep) return;
+  const e = S.keep.map((di, j) => (hh.calc[j] - S.data.rho[di]) / S.data.rho[di] * 100);
+  const lim = Math.max(5, Math.min(100, Math.ceil(Math.max(...e.map(Math.abs)) / 5) * 5));
+  const nb = 30, bins = new Array(nb).fill(0);
+  e.forEach((v) => { const k = Math.min(nb - 1, Math.max(0, Math.floor((v + lim) / (2 * lim) * nb))); bins[k]++; });
+  const pl = 30, pr = 8, pt = 8, pb = 18, mx = Math.max(...bins);
+  const bw = (w - pl - pr) / nb;
+  const thr = +$("#trimPct").value || 20;
+  for (let i = 0; i < nb; i++) {
+    const c = -lim + (i + 0.5) / nb * 2 * lim;
+    ctx.fillStyle = Math.abs(c) > thr ? css("--err") : css("--acc");
+    const bh = bins[i] / mx * (h - pt - pb); ctx.fillRect(pl + i * bw + 1, h - pb - bh, bw - 2, bh);
+  }
+  ctx.fillStyle = css("--fg3"); ctx.font = "10px Segoe UI"; ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const t of niceTicks(-lim, lim, 6)) ctx.fillText(t, pl + (t + lim) / (2 * lim) * (w - pl - pr), h - pb + 4);
+  const big = e.filter((v) => Math.abs(v) > thr).length;
+  ctx.textAlign = "right"; ctx.fillStyle = css("--fg"); ctx.font = "11px Segoe UI";
+  ctx.fillText(`${big} veri > %${thr}`, w - pr, pt - 4);
+}
+
+// ============================================================ etkileşim (imleç, ayıklama)
+function nearestDatum(F, px, py, maxd = 12) {
+  const d = S.data; let best = -1, bd = maxd * maxd;
+  for (let i = 0; i < d.n; i++) {
+    const dx = F.X(d.x[i]) - px, dy = F.Y(d.depth[i]) - py, q = dx * dx + dy * dy;
+    if (q < bd) { bd = q; best = i; }
+  }
+  return best;
+}
+function setupPlotEvents() {
+  const tip = $("#tooltip");
+  for (const id of ["#pMeas", "#pCalc", "#pModel"]) {
+    const cv = $(id + " canvas");
+    let drag = null;
+    cv.addEventListener("mousemove", (ev) => {
+      const F = cv._frame; if (!F || !S.data) return;
+      const r = cv.getBoundingClientRect(), px = ev.clientX - r.left, py = ev.clientY - r.top;
+      if (drag) { drag.x1 = px; drag.y1 = py; drawDragRect(cv, drag); return; }
+      if (px < F.x0 || px > F.x0 + F.pw || py < F.y0 || py > F.y0 + F.ph) { tip.style.display = "none"; return; }
+      const x = F.ix(px), y = F.iy(py);
+      let txt = "";
+      if (cv._kind === "meas" || cv._kind === "calc") {
+        const i = nearestDatum(F, px, py, 14);
+        txt = `x=${fmtNum(x)}  z=${fmtNum(y)}`;
+        if (i >= 0) {
+          const d = S.data, ab = d.abmn[i].map((v) => (v === null ? "∞" : fmtNum(v)));
+          txt += `\nA=${ab[0]} B=${ab[1]} M=${ab[2]} N=${ab[3]}\nρa ölçülen = ${fmtNum(d.rho[i])} Ω·m`;
+          if (d.ip) txt += `\nIP = ${fmtNum(d.ip[i])} ${d.ip_unit}`;
+          const h = S.hist[S.iter];
+          if (h && S.keep) { const j = S.keep.indexOf(i); if (j >= 0) txt += `\nρa hesaplanan = ${fmtNum(h.calc[j])}  (${((h.calc[j] - d.rho[i]) / d.rho[i] * 100).toFixed(1)} %)`; }
+          if (S.mask.has(i)) txt += "\n[çıkarıldı]";
+        }
+      } else if (cv._kind === "model" && S.model) {
+        const dz = cv._depthOf(x, y), b = blockAt(S.model, x, dz);
+        txt = `x=${fmtNum(x)}  ${topoFn() ? "kot=" + fmtNum(y) + "  derinlik=" + fmtNum(dz) : "derinlik=" + fmtNum(dz)}`;
+        if (b >= 0 && cv._vals) txt += `\n${cv._isIP ? "m = " + fmtNum(cv._vals[b]) + " " + S.data.ip_unit : "ρ = " + fmtNum(cv._vals[b]) + " Ω·m"}` + (S.sens ? `\nduyarlılık = ${S.sens[b].toFixed(3)}` : "") + `\nblok #${b}`;
+      }
+      $("#stCursor").textContent = txt.split("\n")[0];
+      tip.textContent = txt; tip.style.display = txt ? "block" : "none";
+      tip.style.left = ev.clientX + 14 + "px"; tip.style.top = ev.clientY + 12 + "px";
+    });
+    cv.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+    cv.addEventListener("mousedown", (ev) => {
+      if (!S.editing || cv._kind !== "meas" || !S.data) return;
+      const r = cv.getBoundingClientRect();
+      drag = { cv, x0: ev.clientX - r.left, y0: ev.clientY - r.top, x1: ev.clientX - r.left, y1: ev.clientY - r.top, shot: null };
+    });
+    cv.addEventListener("mouseup", (ev) => {
+      if (!drag) return;
+      const F = cv._frame, d = drag; drag = null;
+      if (Math.abs(d.x1 - d.x0) < 4 && Math.abs(d.y1 - d.y0) < 4) {
+        const i = nearestDatum(F, d.x0, d.y0);
+        if (i >= 0) { S.mask.has(i) ? S.mask.delete(i) : S.mask.add(i); }
+      } else {
+        const [xa, xb] = [Math.min(d.x0, d.x1), Math.max(d.x0, d.x1)], [ya, yb] = [Math.min(d.y0, d.y1), Math.max(d.y0, d.y1)];
+        const add = !ev.altKey;
+        for (let i = 0; i < S.data.n; i++) {
+          const px = F.X(S.data.x[i]), py = F.Y(S.data.depth[i]);
+          if (px >= xa && px <= xb && py >= ya && py <= yb) add ? S.mask.add(i) : S.mask.delete(i);
+        }
+      }
+      updateMaskButtons(); drawAll();
+    });
+  }
+  $("#rmsChart").addEventListener("click", (ev) => {
+    const cv = $("#rmsChart"); if (!cv._pts) return;
+    const x = ev.clientX - cv.getBoundingClientRect().left;
+    let best = 0; cv._pts.forEach((p, i) => { if (Math.abs(p - x) < Math.abs(cv._pts[best] - x)) best = i; });
+    setIter(best);
+  });
+}
+function drawDragRect(cv, d) {
+  if (!d.shot) { const c = cv.getContext("2d"); d.shot = c.getImageData(0, 0, cv.width, cv.height); }
+  const ctx = cv.getContext("2d"); ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.putImageData(d.shot, 0, 0); ctx.restore();
+  ctx.strokeStyle = "#ff5"; ctx.setLineDash([4, 3]); ctx.strokeRect(d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0); ctx.setLineDash([]);
+}
+function setIter(i) {
+  if (!S.hist.length) return;
+  S.iter = Math.max(0, Math.min(S.hist.length - 1, i));
+  S.follow = S.iter === S.hist.length - 1;
+  $("#iterSlider").value = S.iter;
+  drawAll();
+}
+
+// ============================================================ dışa aktarma
+function exportAs(fmt) {
+  if (fmt === "png") return S.hist.length && exportPNG();
+  if (!S.job) { log("Önce F5 ile ters çözüm yapın.", "w"); return; }
+  if (fmt === "save") {
+    api("/api/save", { job: S.job }).then((r) => log("Kaydedildi: " + r.saved.join(", "), "o")).catch((e) => log(e.message, "e"));
+    return;
+  }
+  const a = document.createElement("a"); a.href = `/api/job/${S.job}/export?fmt=${fmt}&it=${S.iter}`; a.click();
+}
+function exportPNG() {
+  const cvs = ["#pMeas", "#pCalc", "#pModel"].map((id) => $(id + " canvas")).concat([$("#legendCanvas")]);
+  const titles = ["Ölçülen görünür özdirenç yapma kesiti", "Hesaplanan görünür özdirenç yapma kesiti", "Ters çözüm modeli", ""];
+  const W = Math.max(...cvs.map((c) => c.width)), dpr = window.devicePixelRatio || 1, th = 22 * dpr;
+  const H = cvs.reduce((s, c, i) => s + c.height + (titles[i] ? th : 0), 0) + th;
+  const out = document.createElement("canvas"); out.width = W; out.height = H;
+  const ctx = out.getContext("2d"); ctx.fillStyle = css("--bg"); ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = css("--fg"); ctx.font = `${13 * dpr}px Segoe UI`; ctx.textBaseline = "middle";
+  const h = S.hist[S.iter];
+  ctx.fillText(`${S.data.name} — ${S.data.array} — ELRIS2D_Web — iterasyon ${h.it}, RMS ${fmtRms(h.rms)}`, 10 * dpr, th / 2);
+  let y = th;
+  cvs.forEach((c, i) => {
+    if (titles[i]) { ctx.fillStyle = css("--fg2"); ctx.font = `${12 * dpr}px Segoe UI`; ctx.fillText(titles[i], PAD.l * dpr, y + th / 2); y += th; }
+    ctx.drawImage(c, 0, y); y += c.height;
+  });
+  const a = document.createElement("a"); a.download = S.data.name.replace(/\.[^.]+$/, "") + `_it${h.it}.png`; a.href = out.toDataURL("image/png"); a.click();
+}
+
+// ============================================================ yerleşim
+function setupSplitters() {
+  const mk = (id, target, sign, key) => {
+    const sp = $(id), el = $(target);
+    const w = LS.get(key, null); if (w) el.style.width = w + "px";
+    sp.addEventListener("mousedown", (e) => {
+      e.preventDefault(); sp.classList.add("drag");
+      const sx = e.clientX, sw = el.offsetWidth;
+      const mv = (ev) => { el.style.width = Math.max(160, Math.min(700, sw + sign * (ev.clientX - sx))) + "px"; };
+      const up = () => { sp.classList.remove("drag"); LS.set(key, el.offsetWidth); window.removeEventListener("mousemove", mv); window.removeEventListener("mouseup", up); redraw(); };
+      window.addEventListener("mousemove", mv); window.addEventListener("mouseup", up);
+    });
+  };
+  mk("#splitL", "#explorer", 1, "wL"); mk("#splitR", "#settings", -1, "wR");
+}
+let rT = null;
+function redraw() { clearTimeout(rT); rT = setTimeout(drawAll, 60); }
+
+// ============================================================ başlat
+function bind() {
+  $("#fileList").addEventListener("click", (e) => { const r = e.target.closest(".fr"); if (!r) return; setCur(+r.dataset.i); $("#fileList").focus(); });
+  $("#fileList").addEventListener("dblclick", (e) => { const r = e.target.closest(".fr"); if (r) openEntry(+r.dataset.i); });
+  // tek tıkla dosya aç (dosya gezgini tarzı: seçince önizle)
+  $("#fileList").addEventListener("click", (e) => { const r = e.target.closest(".fr.file"); if (r) openEntry(+r.dataset.i); });
+  $("#fileList").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { setCur(S.cur + 1); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { setCur(S.cur - 1); e.preventDefault(); }
+    else if (e.key === "PageDown") { setCur(S.cur + 15); e.preventDefault(); }
+    else if (e.key === "PageUp") { setCur(S.cur - 15); e.preventDefault(); }
+    else if (e.key === "Home") { setCur(0); e.preventDefault(); }
+    else if (e.key === "End") { setCur(S.entries.length - 1); e.preventDefault(); }
+    else if (e.key === "Enter") { openEntry(S.cur); e.preventDefault(); }
+    else if (e.key === "Backspace" && S.parent) { browse(S.parent, S.dir.split(/[\\/]/).filter(Boolean).pop()); e.preventDefault(); }
+  });
+  $("#recent").addEventListener("click", (e) => { const s = e.target.closest("span"); if (s) browse(s.dataset.d); });
+  $("#btnUp").onclick = () => S.parent && browse(S.parent, S.dir.split(/[\\/]/).filter(Boolean).pop());
+  $("#btnHome").onclick = () => browse(workDir());
+  $("#btnRefresh").onclick = () => browse(S.dir);
+  $("#btnBrowseDir").onclick = pickWorkDir;
+  $("#btnSetWork").onclick = () => { setWorkDir(S.dir); log("Çalışma klasörü: " + S.dir, "o"); };
+  $("#pathInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { browse(e.target.value.trim()); $("#fileList").focus(); } });
+  $("#filter").addEventListener("input", () => applyFilter());
+  $("#filter").addEventListener("keydown", (e) => { if (e.key === "ArrowDown" || e.key === "Enter") { $("#fileList").focus(); if (e.key === "Enter") openEntry(S.cur); e.preventDefault(); } });
+
+  $("#btnRun").onclick = runInversion;
+  $("#btnStop").onclick = stopInversion;
+  $("#btnEdit").onclick = () => { S.editing = !S.editing; $("#btnEdit").classList.toggle("on", S.editing); document.body.classList.toggle("editing", S.editing); };
+  $("#btnTrim").onclick = trimBad;
+  $("#btnResetMask").onclick = () => { S.mask.clear(); updateMaskButtons(); drawAll(); };
+  $("#btnSettings").onclick = () => { $("#settings").classList.toggle("hidden"); $("#splitR").style.display = $("#settings").classList.contains("hidden") ? "none" : ""; $("#btnSettings").classList.toggle("on"); redraw(); };
+  $("#btnHelp").onclick = () => ($("#help").hidden = false);
+  $("#btnTheme").onclick = () => {
+    const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = t; LS.set("theme", t); drawAll();
+  };
+  const dd = $("#btnExport").parentElement;
+  $("#btnExport").onclick = (e) => { e.stopPropagation(); dd.classList.toggle("open"); };
+  document.addEventListener("click", () => dd.classList.remove("open"));
+  dd.querySelectorAll("a").forEach((a) => (a.onclick = () => { dd.classList.remove("open"); exportAs(a.dataset.fmt); }));
+
+  $$(".presets button[data-preset]").forEach((b) => (b.onclick = () => setPreset(b.dataset.preset)));
+  $$("[data-opt]").forEach((el) => el.addEventListener("change", () => { LS.set("opts", readOpts()); $$(".presets button").forEach((b) => b.classList.remove("on")); }));
+  $("#btnDefaults").onclick = () => { writeOpts(GRID_DEFAULTS); setPreset("standard"); };
+  VIEW_IDS.forEach((id) => $("#" + id).addEventListener(id === "sensMask" ? "input" : "change", () => { saveView(); syncRevBtn(); redraw(); }));
+  // renk ölçeğini ters çevir: model panelindeki düğme ayarlardaki kutuyla eşli
+  $("#btnRevCmap").onclick = () => { const c = $("#cmapRev"); c.checked = !c.checked; c.dispatchEvent(new Event("change")); };
+  syncRevBtn();
+  $$("input[name=dtype], input[name=mtype]").forEach((r) => (r.onchange = redraw));
+  $("#showMisfit").onchange = redraw;
+  $("#iterSlider").addEventListener("input", (e) => setIter(+e.target.value));
+
+  document.addEventListener("keydown", (e) => {
+    const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) && document.activeElement.type !== "range" && document.activeElement.type !== "checkbox" && document.activeElement.type !== "radio";
+    if (e.key === "F5" || (e.ctrlKey && e.key === "Enter")) { e.preventDefault(); runInversion(); return; }
+    if (e.key === "Escape") { $("#help").hidden = true; stopInversion(); return; }
+    if (e.ctrlKey && e.key.toLowerCase() === "o") { e.preventDefault(); pickWorkDir(); return; }
+    if (e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("#filter").focus(); $("#filter").select(); return; }
+    if (typing) return;
+    if (e.key === "e" || e.key === "E") $("#btnEdit").click();
+    else if (e.key === "s" || e.key === "S") $("#btnSettings").click();
+    else if (e.key === "t" || e.key === "T") $("#btnTheme").click();
+    else if (e.key === "r" || e.key === "R") $("#btnRevCmap").click();
+    else if (e.key === "?") $("#help").hidden = false;
+    else if (document.activeElement !== $("#fileList") && (e.key === "ArrowLeft" || e.key === "ArrowRight") && S.hist.length) { setIter(S.iter + (e.key === "ArrowRight" ? 1 : -1)); e.preventDefault(); }
+  });
+  new ResizeObserver(redraw).observe($("#plots"));
+  new ResizeObserver(redraw).observe($("#bottomStrip"));
+}
+
+(async function main() {
+  document.documentElement.dataset.theme = LS.get("theme", "dark");
+  loadView();
+  let preset = LS.get("preset", "standard");
+  if (!PRESETS[preset]) preset = "standard";   // eski sürümden kalan ad
+  writeOpts({ ...GRID_DEFAULTS, ...PRESETS[preset], ...LS.get("opts", {}) });
+  $$(".presets button").forEach((b) => b.classList.toggle("on", b.dataset.preset === preset));
+  if (LS.get("settingsHidden", false)) $("#btnSettings").click();
+  bind(); setupSplitters(); setupPlotEvents();
+  $("#btnRun").disabled = true;
+  await initExplorer();
+  $("#fileList").focus();
+  drawAll();
+})();
