@@ -1,0 +1,51 @@
+{% set name = "elris2d-web" %}
+{% set version = "0.1.0" %}
+
+package:
+  name: {{ name }}
+  version: {{ version }}
+
+source:
+  # Yerel derleme için kaynak klasör. conda-forge'a gönderirken GitHub
+  # sürüm arşivi kullanın:
+  #   url: https://github.com/irfanakca/ELRIS2D_Web/archive/refs/tags/v{{ version }}.tar.gz
+  #   sha256: <arşivin sha256 değeri>
+  path: ..
+
+build:
+  noarch: python
+  number: 0
+  script: {{ PYTHON }} -m pip install . -vv --no-deps --no-build-isolation
+  entry_points:
+    - elris2d-web = elris2d_web.server:main
+
+requirements:
+  host:
+    - python >=3.10
+    - pip
+    - setuptools >=77
+    - wheel
+  run:
+    - python >=3.10
+    - numpy >=1.24
+    - scipy >=1.10
+    - flask >=2.3
+    - tk          # "Gözat" klasör penceresi için (tkinter)
+
+test:
+  imports:
+    - elris2d_web
+    - elris2d_web.core.inversion
+  commands:
+    - elris2d-web --version
+    - pytest -q tests
+  source_files:
+    - tests
+  requires:
+    - pytest
+
+about:
+  home: https://github.com/irfanakca/ELRIS2D_Web
+  summary: "ELRIS2D_Web: 2D electrical resistivity / IP inversion with a browser UI"
+  license: MIT
+  license_file: LICENSE
