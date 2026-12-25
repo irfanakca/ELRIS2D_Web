@@ -90,7 +90,48 @@ Henüz desteklenmeyenler: kuyu (borehole) verileri, ekvatoryal dipol-dipol.
 | `elris2d_web/core/fwd.py` | 2.5B FEM ileri çözüm, karışık sınır koşulu, dalga sayısı kuadratürü, sayısal geometrik faktör, karşıtlık ilkesiyle Jacobian |
 | `elris2d_web/core/fastlapack.py` | Bantlı Cholesky (LAPACK dpbtrf/dpbtrs) — ctypes ile GIL'siz, çok çekirdekli; bulunamazsa scipy'ye düşer |
 | `elris2d_web/core/inversion.py` | Düzgünlük kısıtlı Gauss-Newton, L1/L2, Broyden, doğrusal IP ters çözümü |
+| `elris2d_web/core/smart.py` | (Deneysel) Akıllı ölçüm: ölçüm sırasında okumaları tahmin edip hatalı okumaları yakalar |
 | `elris2d_web/server.py`, `elris2d_web/web/` | Yerel web sunucusu ve arayüz |
+
+## Akıllı ölçüm (deneysel)
+
+`core/smart.py`, ölçüm cihazına bağlanacak bir kalite kontrol döngüsüdür. Her okumadan
+önce değeri tahmin eder; okuma tahminden gürbüz (MAD) bir eşikten fazla saparsa ölçümü
+tekrarlatır:
+
+1. **Fiziksel tahmin** — o ana kadar kabul edilen ölçümlere birkaç adım Gauss-Newton ile
+   uyan modelin FEM ileri çözümü (ilk ölçümlerde homojen yarı-uzay).
+2. **Komşu düzeltmesi** — aynı derinlik seviyesindeki en yakın kabul edilmiş ölçümün tahmin
+   hatası eklenir (model hatası uzayda süreklidir; seviye geçişlerini düzeltir).
+3. **ML düzeltmesi** — kalan hatayı geometriden öğrenen küçük bir MLP (saf NumPy);
+   yalnızca ayrılmış doğrulama verisinde tahmini en az %10 iyileştiriyorsa kullanılır.
+4. **Karar** — iki okuma birbirini tutunca durulur. Tutan okumalar tahminden hâlâ uzaksa
+   değer gerçek yapıdır ve **olduğu gibi kabul edilir** (modele doğru düzeltilmez); hiçbiri
+   tutmazsa ortanca alınır ve ölçüm `unstable` işaretlenir. Kontak direnci sınırı aşan
+   elektrotları kullanan ölçümler `contact` olarak işaretlenir.
+
+```python
+from elris2d_web.core.datfile import read_dat
+from elris2d_web.core.smart import SmartAcquisition, simulated_device
+
+s = read_dat("samples/02_ERT_0174.dat")
+cihaz = simulated_device(s.rho, noise=0.01, outlier_rate=0.05)   # gerçek cihazda: measure(i) -> Ohm.m
+sonuc = SmartAcquisition(s, cihaz, contact={0.0: 850.0}).run()  # contact: {elektrot x: Ohm}
+print(sonuc.summary())
+```
+
+Örnek verilerde benzetim (%1 gürültü, ölçümlerin %5'inin ilk okumasına ×2–×5 sıçrama):
+
+| Dosya | Veri | Yakalanan sıçrama | Temiz veride tekrar | Ortanca tahmin hatası |
+|---|---|---|---|---|
+| `01_ANTALYA_0134.dat` | 1000 | 45 / 46 | 6,7 % | %7 |
+| `02_ERT_0174.dat` | 155 | 4 / 4 | 2,8 % | %7 |
+| `03_ISPARTA_0003.dat` | 357 | 17 / 17 | 12,4 % | %4 |
+| `04_BOLU_002.dat` | 651 | 28 / 28 | 4,1 % | %7 |
+| `05_ERT_0155_ANKARA.dat` | 304 | 15 / 15 | 9,3 % | %5 |
+
+("Temiz" değerler saha ölçümlerinin kendisidir; içlerindeki gerçek hatalı okumalar da
+tekrar oranına girer.) Gerçek cihaz bağlantısı ve arayüz entegrasyonu henüz yoktur.
 
 ## Test
 
