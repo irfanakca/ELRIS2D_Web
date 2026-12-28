@@ -36,6 +36,32 @@ _header_cache: dict[tuple, dict] = {}
 
 
 # ---------------------------------------------------------------- yardımcılar
+def _is_num(t: str) -> bool:
+    try:
+        float(t)
+        return True
+    except ValueError:
+        return False
+
+
+def _looks_res2dinv(lines: list[str]) -> bool:
+    """RES2DINV 2B veri dosyası mı?  2. satır yalnız elektrot aralığı (> 0), 3. satır yalnız
+    dizilim tipi (tamsayı) içerir; ardından gelen sözcükler (yorum) serbest, ikinci bir sayı olmaz.
+    Böylece model çıktıları (x z ρ sütunları, ör. *_modres.dat) ve RES3DINV dosyaları ayıklanır."""
+    if len(lines) < 4:
+        return False
+
+    def single(s):
+        tok = s.replace(",", " ").replace("\t", " ").split()
+        if not tok or not _is_num(tok[0]) or (len(tok) > 1 and _is_num(tok[1])):
+            return None
+        return float(tok[0])
+
+    unit, arr = single(lines[1]), single(lines[2])
+    # 4. satır ölçü sayısı ya da "Remote electrodes included" gibi bir metin olabilir: denetlenmez
+    return not (unit is None or arr is None or unit <= 0 or arr != int(arr) or not 1 <= arr <= 15)
+
+
 def _quick_header(path: str) -> dict:
     """Dosya listesi için hızlı başlık okuma (önbellekli)."""
     try:
@@ -49,7 +75,12 @@ def _quick_header(path: str) -> dict:
     try:
         with open(path, "r", encoding="latin-1", errors="replace") as fh:
             lines = [fh.readline() for _ in range(8)]
-        lines = [l.strip() for l in lines if l.strip()]
+        raw = [l.strip() for l in lines]
+        lines = [l for l in raw if l]
+        if not (_looks_res2dinv(lines) or _looks_res2dinv(raw)):
+            info = {"array": "?", "not_data": True}
+            _header_cache[key] = info
+            return info
         arr = int(float(lines[2].replace(",", " ").split()[0]))
         info["array"] = ARRAY_NAMES.get(arr, f"Tip {arr}")
         if arr == 11:
@@ -374,13 +405,21 @@ def pickdir():
     return jsonify({"path": result.get("path")})
 
 
+def _natural_key(name: str):
+    """Doğal sıralama (Windows Gezgini gibi): a1, a2, …, a9, a10; büyük/küçük harf ayrımsız."""
+    import re
+    # sıra: noktalama/boşlukla başlayan parça < sayı < harf (a.dat, a1.dat, a2.dat, …, a10.dat, ab.dat)
+    return [(1, int(t), t) if t.isdigit() else (2 if t.isalpha() else 0, 0, t)
+            for t in re.findall(r"\d+|\D", name.casefold())]
+
+
 @app.get("/api/browse")
 def browse():
     path = request.args.get("path") or DEFAULT_DIR
     path = os.path.abspath(path)
     if not os.path.isdir(path):
         return jsonify({"error": f"Klasör bulunamadı: {path}"}), 404
-    dirs, files = [], []
+    dirs, files, hidden = [], [], []
     try:
         with os.scandir(path) as it:
             for e in it:
@@ -389,18 +428,22 @@ def browse():
                         if not e.name.startswith((".", "$")):
                             dirs.append({"name": e.name})
                     elif e.name.lower().endswith(DATA_EXT):
+                        hdr = _quick_header(e.path)
+                        if hdr.get("not_data"):        # model çıktısı, 3B veri vb.: listede gösterme
+                            hidden.append(e.name)
+                            continue
                         st = e.stat()
                         files.append({"name": e.name, "size": st.st_size, "mtime": st.st_mtime,
-                                      "has_result": _find_result(e.path) is not None,
-                                      **_quick_header(e.path)})
+                                      "has_result": _find_result(e.path) is not None, **hdr})
                 except OSError:
                     pass
     except PermissionError:
         return jsonify({"error": "Erişim izni yok"}), 403
-    dirs.sort(key=lambda d: d["name"].lower())
-    files.sort(key=lambda f: f["name"].lower())
+    dirs.sort(key=lambda d: _natural_key(d["name"]))
+    files.sort(key=lambda f: _natural_key(f["name"]))
     parent = os.path.dirname(path) if os.path.dirname(path) != path else None
-    return jsonify({"path": path, "parent": parent, "dirs": dirs, "files": files, "sep": os.sep})
+    hidden.sort(key=_natural_key)
+    return jsonify({"path": path, "parent": parent, "dirs": dirs, "files": files, "hidden": hidden, "sep": os.sep})
 
 
 @app.post("/api/load")
