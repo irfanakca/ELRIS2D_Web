@@ -364,6 +364,14 @@ def static_files(p):
 
 
 # ---------------------------------------------------------------- dosya gezgini
+@app.get("/api/about")
+def about():
+    import platform
+    import scipy
+    return jsonify({"version": __version__, "python": platform.python_version(),
+                    "numpy": np.__version__, "scipy": scipy.__version__})
+
+
 @app.get("/api/drives")
 def drives():
     out = []
