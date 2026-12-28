@@ -157,3 +157,31 @@ def test_result_save_and_reload(tmp_path):
     assert j["model"]["nblocks"] == len(j["history"][-1]["rho"])
     assert c.get(f"/api/job/{sv['job']}/export?fmt=data").status_code == 200
     assert c.get(f"/api/job/{sv['job']}/export?fmt=xyz").status_code == 200
+
+
+def test_volume_save_and_open(tmp_path):
+    """Hacim .elris3d olarak kaydedilir; bellekte olmasa da aynen açılır, bozuk dosya reddedilir."""
+    from elris2d_web import server
+    from elris2d_web.core.geo import Volume
+    x, y, z = 412340.5 + np.arange(5) * 0.5, 4041880.2 + np.arange(4) * 0.5, np.array([0.5, 1.0, 1.5])
+    v = np.random.default_rng(0).normal(2, 0.3, (3, 4, 5))
+    v[:, 0, 0] = np.nan
+    V = Volume(x, y, z, v, [("Hat ğ1", np.array([[x[0], y[0]], [x[-1], y[0]]]))], 0.75)
+    a = server._register_volume(V, ["Hat ğ1"], [2.5])
+    c = server.app.test_client()
+    view = {"opts": {"cCmap": "jet"}, "k": 2}
+    r = c.post("/api/geo/savevol", json={"id": a["id"], "path": str(tmp_path / "h"), "view": view}).get_json()
+    assert r["path"].endswith("h.elris3d") and os.listdir(tmp_path) == ["h.elris3d"]
+    # uzantısız ad var olan dosyanın üzerine sessizce yazmaz
+    assert c.post("/api/geo/savevol", json={"id": a["id"], "path": str(tmp_path / "h")}).status_code == 409
+    server.VOLS.clear()
+    b = c.post("/api/geo/openvol", json={"path": r["path"]}).get_json()
+    for k in ("data", "origin", "step", "nx", "ny", "nz", "depths", "traces", "lines", "rms", "halfwidth"):
+        assert a[k] == b[k], k
+    assert b["view"] == view and b["id"] != a["id"]
+    assert c.post("/api/geo/iso", json={"id": b["id"], "levels": [100]}).get_json()["surfaces"][0]["n"] > 0
+    assert c.get(f"/api/geo/export/{b['id']}").status_code == 200
+    bad = tmp_path / "bozuk.elris3d"
+    bad.write_bytes(b"bu bir hacim degil")
+    e = c.post("/api/geo/openvol", json={"path": str(bad)})
+    assert e.status_code == 400 and "geçerli" in e.get_json()["error"]
