@@ -48,7 +48,7 @@ async function loadLines() {
   const paths = LS.get("geo.files", []);
   if (!paths.length) {
     G.lines = []; renderLines();
-    msg("Hat seçilmedi.\nAna ekranda dosya listesinden hatları seçin (Ctrl+tık / Shift+tık) ve\n“🗺 Harita / 3B” düğmesine basın.");
+    if (!G.vol) msg("Hat seçilmedi.\nAna ekranda dosya listesinden hatları seçin (Ctrl+tık / Shift+tık) ve\n“🗺 Harita / 3B” düğmesine basın.\nDaha önce kaydettiğiniz bir hacmi “📂 Hacim aç” ile açabilirsiniz.");
     return;
   }
   status("Hat bilgileri okunuyor…");
@@ -112,26 +112,72 @@ async function build() {
   const num = (id) => { const v = $("#" + id).value; return v === "" ? null : +v; };
   try {
     const v = await api("/api/geo/volume", { paths, n_levels: num("oLevels"), zmax: num("oZmax"), step: num("oStep"), halfwidth: num("oHw") });
-    v.arr = b64f32(v.data); delete v.data;
-    G.vol = v; G.iso = []; G.k = Math.min(G.k, v.nz - 1);
-    $("#sliceK").max = v.nz - 1; $("#sliceK").value = G.k;
-    $("#btnPng").disabled = false; $("#btnCsv").disabled = false;
-    const W = (v.nx - 1) * v.step, H = (v.ny - 1) * v.step;
-    $("#volInfo").textContent = `${v.lines.length} hat · ızgara ${v.nx}×${v.ny}×${v.nz} (adım ${fmt(v.step)} m) · ` +
-      `${fmt(W, 1)}×${fmt(H, 1)} m · derinlik ${fmt(v.depths[0])}–${fmt(v.depths[v.nz - 1])} m · bant ±${fmt(v.halfwidth)} m`;
-    if (!$("#isoVals").value.trim()) {
-      const lo = Math.pow(10, v.range[0] + 0.15 * (v.range[1] - v.range[0])), hi = Math.pow(10, v.range[1] - 0.15 * (v.range[1] - v.range[0]));
-      $("#isoVals").value = `${fmtRho(lo)}, ${fmtRho(hi)}`;
-    }
-    msg("");
-    status("Hazır" + (v.skipped.length ? ` · atlanan: ${v.skipped.join("; ")}` : ""));
-    resetView(false);
-    gl3.slicesDirty = true; gl3.geomDirty = true;
-    await loadIso();
-    draw();
+    await showVolume(v);
   } catch (e) {
     status("Hata: " + e.message + (e.data && e.data.skipped && e.data.skipped.length ? " · " + e.data.skipped.join("; ") : ""));
   } finally { $("#btnBuild").disabled = false; }
+}
+async function showVolume(v) {
+  v.arr = b64f32(v.data); delete v.data;
+  G.vol = v; G.iso = []; G.k = Math.min(G.k, v.nz - 1);
+  $("#sliceK").max = v.nz - 1; $("#sliceK").value = G.k;
+  $("#btnPng").disabled = false; $("#btnCsv").disabled = false; $("#btnSaveVol").disabled = false;
+  const W = (v.nx - 1) * v.step, H = (v.ny - 1) * v.step;
+  $("#volInfo").textContent = `${v.lines.length} hat · ızgara ${v.nx}×${v.ny}×${v.nz} (adım ${fmt(v.step)} m) · ` +
+    `${fmt(W, 1)}×${fmt(H, 1)} m · derinlik ${fmt(v.depths[0])}–${fmt(v.depths[v.nz - 1])} m · bant ±${fmt(v.halfwidth)} m` +
+    (v.path ? ` · dosya: ${baseName(v.path)}${v.saved ? ` (${v.saved})` : ""}` : "");
+  if (!$("#isoVals").value.trim()) {
+    const lo = Math.pow(10, v.range[0] + 0.15 * (v.range[1] - v.range[0])), hi = Math.pow(10, v.range[1] - 0.15 * (v.range[1] - v.range[0]));
+    $("#isoVals").value = `${fmtRho(lo)}, ${fmtRho(hi)}`;
+  }
+  msg("");
+  status("Hazır" + (v.skipped.length ? ` · atlanan: ${v.skipped.join("; ")}` : ""));
+  resetView(false);
+  gl3.slicesDirty = true; gl3.geomDirty = true;
+  await loadIso();
+  draw();
+}
+// ---- hacmi kaydet / aç (.elris3d)
+const baseName = (p) => p.split(/[\\/]/).pop();
+const dirName = (p) => p.replace(/[\\/][^\\/]*$/, "");
+// dosyayla birlikte saklanan görünüm ayarları (hat/ızgara seçenekleri değil)
+const VIEW_IDS = ["cCmap", "cRev", "cN", "cMin", "cMax", "sShowLines", "sNames", "isoVals", "isoAlpha",
+  "xOn", "yOn", "zOn", "xPos", "yPos", "zPos", "vex", "dBox"];
+function viewState() {
+  const o = {}; VIEW_IDS.forEach((id) => { const e = $("#" + id); o[id] = e.type === "checkbox" ? e.checked : e.value; });
+  return { opts: o, k: G.k };
+}
+function applyView(s) {
+  const o = (s && s.opts) || {};
+  VIEW_IDS.forEach((id) => {
+    if (!(id in o) || (id === "cCmap" && !COLORMAPS[o[id]])) return;
+    const e = $("#" + id); if (e.type === "checkbox") e.checked = !!o[id]; else e.value = o[id];
+  });
+  if (s && Number.isInteger(s.k) && s.k >= 0) G.k = s.k;
+}
+function volDir() { return LS.get("geo.volDir", null) || (G.lines[0] ? dirName(G.lines[0].path) : null); }
+async function saveVol() {
+  if (!G.vol) return;
+  const b = $("#btnSaveVol"), v = G.vol; b.disabled = true; status("Kaydetme penceresi açık…");
+  try {
+    const r = await api("/api/geo/savevol", { id: v.id, start: v.path ? dirName(v.path) : volDir(),
+      name: v.path ? baseName(v.path) : "hacim.elris3d", view: viewState() });
+    if (!r.path) { status("Kaydetme iptal edildi"); return; }
+    v.path = r.path; LS.set("geo.volDir", dirName(r.path));
+    status(`Hacim kaydedildi: ${r.path} (${(r.size / 1024).toFixed(0)} KB)`);
+  } catch (e) { status("Hata: " + e.message); } finally { b.disabled = false; }
+}
+async function openVol(path) {
+  const b = $("#btnOpenVol"); b.disabled = true; status(path ? "Hacim açılıyor…" : "Dosya seçme penceresi açık…");
+  try {
+    const v = await api("/api/geo/openvol", { path: path || null, start: volDir() });
+    if (!v.path) { status("Açma iptal edildi"); return; }
+    LS.set("geo.volDir", dirName(v.path));
+    if (G.play) togglePlay();
+    applyView(v.view); saveOpts();
+    await showVolume(v);
+    status(`Açıldı: ${v.path}`);
+  } catch (e) { status("Hata: " + e.message); } finally { b.disabled = false; }
 }
 async function loadIso() {
   if (!G.vol) return;
@@ -622,6 +668,8 @@ function bind() {
   $("#btnReload").onclick = loadLines;
   $("#btnGen").onclick = () => { saveOpts(); genLoc(); };
   $("#btnBuild").onclick = build;
+  $("#btnSaveVol").onclick = saveVol;
+  $("#btnOpenVol").onclick = () => openVol();
   $("#btnIso").onclick = loadIso;
   $("#isoVals").addEventListener("keydown", (e) => { if (e.key === "Enter") loadIso(); });
   $$("#viewTabs button").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
