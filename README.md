@@ -1,3 +1,5 @@
+<img src="elris2d_web/web/logo.svg" width="96" alt="ELRIS2D logo" align="right">
+
 # ELRIS2D_Web — 2B özdirenç / IP ters çözüm
 
 Elektrik özdirenç tomografisi (ERT) ve IP (yüklenebilirlik) verileri için 2B ters
@@ -75,7 +77,7 @@ elris2d-web --dir samples
 * Model hücreleri: dikdörtgen bloklar, Voronoi çokgenleri ya da üçgenler
   (düzensiz yerleşim, derinlikle büyüyen hücreler; ileri çözüm aynı FEM ağında)
 * Ölçülen / hesaplanan yapma kesitler ve model; gerçek ölçek, duyarlılık maskesi,
-  renk paletleri (ters çevrilebilir), veri ve model için ayrı (oto/elle) renk ölçekleri,
+  renk paletleri (ters çevrilebilir; EarthImager'ın 16 renkli skalası dahil), veri ve model için ayrı (oto/elle) renk ölçekleri,
   kesitlerin sağında dikey renk çubukları, değer etiketli kontur çizgileri
 * Veri ayıklama (tıkla/sürükle), hatalı veri çıkarma, XYZ / blok / veri dışa aktarma, PNG
 * Toplu ters çözüm: dosya listesinde Ctrl+tık / Shift+tık (ya da Ctrl+A) ile birden çok dosya
@@ -116,6 +118,11 @@ pytest -q                 # sentetik testler, veri dosyası gerekmez
 Ctrl+tık / Shift+tık / Ctrl+A / Boşluk çoklu seçim ·
 F5 ters çözüm · Esc durdur · E veri ayıklama · ←→ iterasyonlar · S ayarlar · T tema ·
 R renk ölçeğini ters çevir
+
+## Geliştiren
+
+Claude destekli olarak İrfan Akca tarafından geliştirilmiştir. Hata bildirimi ve öneriler için
+[GitHub Issues](https://github.com/irfanakca/ELRIS2D_Web/issues).
 
 ## Lisans
 
