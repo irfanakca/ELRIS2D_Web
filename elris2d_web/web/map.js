@@ -39,7 +39,7 @@ const G = {
   cam: { yaw: -0.6, pitch: 0.55, dist: 1, tx: 0, ty: 0, tz: 0 },
 };
 const OPT_IDS = ["gX", "gY", "gAz", "gSp", "gSide", "oLevels", "oZmax", "oStep", "oHw", "cCmap", "cRev", "cN", "cMin", "cMax",
-  "sShowLines", "sNames", "isoVals", "isoAlpha", "xOn", "yOn", "zOn", "vex", "dBox"];
+  "sShowLines", "sNames", "sGrid", "sCont", "sContLab", "sContEv", "isoVals", "isoAlpha", "xOn", "yOn", "zOn", "vex", "dBox"];
 function saveOpts() { const o = {}; OPT_IDS.forEach((id) => { const e = $("#" + id); o[id] = e.type === "checkbox" ? e.checked : e.value; }); LS.set("geo.opts", o); }
 function loadOpts() { const o = LS.get("geo.opts", {}); OPT_IDS.forEach((id) => { if (id in o) { const e = $("#" + id); if (e.type === "checkbox") e.checked = o[id]; else e.value = o[id]; } }); }
 
@@ -141,8 +141,8 @@ async function showVolume(v) {
 const baseName = (p) => p.split(/[\\/]/).pop();
 const dirName = (p) => p.replace(/[\\/][^\\/]*$/, "");
 // dosyayla birlikte saklanan görünüm ayarları (hat/ızgara seçenekleri değil)
-const VIEW_IDS = ["cCmap", "cRev", "cN", "cMin", "cMax", "sShowLines", "sNames", "isoVals", "isoAlpha",
-  "xOn", "yOn", "zOn", "xPos", "yPos", "zPos", "vex", "dBox"];
+const VIEW_IDS = ["cCmap", "cRev", "cN", "cMin", "cMax", "sShowLines", "sNames",
+  "sGrid", "sCont", "sContLab", "sContEv", "isoVals", "isoAlpha", "xOn", "yOn", "zOn", "xPos", "yPos", "zPos", "vex", "dBox"];
 function viewState() {
   const o = {}; VIEW_IDS.forEach((id) => { const e = $("#" + id); o[id] = e.type === "checkbox" ? e.checked : e.value; });
   return { opts: o, k: G.k };
@@ -174,7 +174,7 @@ async function openVol(path) {
     if (!v.path) { status("Açma iptal edildi"); return; }
     LS.set("geo.volDir", dirName(v.path));
     if (G.play) togglePlay();
-    applyView(v.view); saveOpts();
+    applyView(v.view); syncContour(); saveOpts();
     await showVolume(v);
     status(`Açıldı: ${v.path}`);
   } catch (e) { status("Hata: " + e.message); } finally { b.disabled = false; }
@@ -260,6 +260,69 @@ function sliceImage(k, sc, pw, ph) {
   sliceCache.set(key, c);
   return c;
 }
+// ---- kontur ve ızgara çizgileri (düğüm koordinatlarında: u = 0..n1-1, v = 0..n2-1)
+function contourLevels(sc) {              // renk bandı sınırları, her "aralık"ıncı
+  const ev = Math.max(1, +$("#sContEv").value || 1), out = [];
+  for (let k = ev; k < sc.ncol; k += ev) out.push(sc.lo + k / sc.ncol * (sc.hi - sc.lo));
+  return out;
+}
+// Marching squares, görüntüyle aynı çift doğrusal yüzeyin inceltilmiş örneklerinde: çizgiler bant sınırına oturur.
+// over: 2B panellerdeki gibi yarım hücre taşar. Döndürür: her seviye için [u1, v1, u2, v2, …]
+function contourSegs(get, n1, n2, levels, over) {
+  const out = levels.map(() => []);
+  if (n1 < 2 || n2 < 2 || !levels.length) return out;
+  const f = Math.max(1, Math.min(4, Math.floor(Math.sqrt(120000 / (n1 * n2))))), e = over ? 0.5 : 0;
+  const N1 = Math.round((n1 - 1 + 2 * e) * f) + 1, N2 = Math.round((n2 - 1 + 2 * e) * f) + 1;
+  const U = (i) => -e + i / (N1 - 1) * (n1 - 1 + 2 * e), W = (j) => -e + j / (N2 - 1) * (n2 - 1 + 2 * e);
+  const A = new Float64Array(N1 * N2);
+  for (let j = 0; j < N2; j++) for (let i = 0; i < N1; i++) A[j * N1 + i] = bilin(get, n1, n2, U(i), W(j));
+  for (let j = 0; j < N2 - 1; j++) for (let i = 0; i < N1 - 1; i++) {
+    const a = A[j * N1 + i], b = A[j * N1 + i + 1], c = A[(j + 1) * N1 + i + 1], d = A[(j + 1) * N1 + i];
+    const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
+    if (!(hi > lo)) continue;                                // düz ya da NaN
+    const u0 = U(i), u1 = U(i + 1), v0 = W(j), v1 = W(j + 1);
+    levels.forEach((L, li) => {
+      if (L < lo || L >= hi) return;
+      const ka = a > L, kb = b > L, kc = c > L, kd = d > L, t = (p, q) => (L - p) / (q - p), P = [];
+      if (ka !== kb) P.push([u0 + t(a, b) * (u1 - u0), v0]);
+      if (kb !== kc) P.push([u1, v0 + t(b, c) * (v1 - v0)]);
+      if (kd !== kc) P.push([u0 + t(d, c) * (u1 - u0), v1]);
+      if (ka !== kd) P.push([u0, v0 + t(a, d) * (v1 - v0)]);
+      if (P.length === 2) out[li].push(...P[0], ...P[1]);
+      else if (P.length === 4) {                             // eyer noktası: merkez değerine göre
+        const o = ((a + b + c + d) / 4 > L) === ka ? [0, 1, 2, 3] : [0, 3, 1, 2];
+        out[li].push(...P[o[0]], ...P[o[1]], ...P[o[2]], ...P[o[3]]);
+      }
+    });
+  }
+  return out;
+}
+const contCache = new Map();
+function sliceContours(k, sc, levels) {
+  const v = G.vol, key = [v.id, k, levels.join(",")].join("|");
+  if (!contCache.has(key)) {
+    if (contCache.size > 120) contCache.clear();
+    contCache.set(key, contourSegs((i, j) => at(k, j, i), v.nx, v.ny, levels, true));
+  }
+  return contCache.get(key);
+}
+// etiket yerleşimi (ekran pikseli): aynı seviyede ~170 px, farklı seviyeler arasında ~42 px aralık
+function placeLabels(ctx, levels, cands, ok) {
+  ctx.save(); ctx.font = "10px Segoe UI, sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const placed = [];
+  levels.forEach((L, li) => {
+    const txt = fmtRho(Math.pow(10, L)), w = ctx.measureText(txt).width + 6;
+    for (const c of cands[li]) {
+      const [x, y] = c;
+      if (placed.some(([a, b, l]) => (a - x) ** 2 + (b - y) ** 2 < (l === li ? 170 * 170 : 42 * 42))) continue;
+      if (!ok(c, w)) continue;
+      placed.push([x, y, li]);
+      ctx.fillStyle = "rgba(255,255,255,0.78)"; ctx.fillRect(x - w / 2, y - 6.5, w, 13);
+      ctx.fillStyle = "#111"; ctx.fillText(txt, x, y + 0.5);
+    }
+  });
+  ctx.restore();
+}
 // bir paneli çiz: (px,py,pw,ph) piksel alanı; eşit ölçek
 function drawPanel(ctx, k, sc, px, py, pw, ph, opts) {
   const v = G.vol, Wm = (v.nx - 1) * v.step || 1, Hm = (v.ny - 1) * v.step || 1;
@@ -272,6 +335,26 @@ function drawPanel(ctx, k, sc, px, py, pw, ph, opts) {
   // yarım hücre taşma: hücre merkezleri ızgara düğümlerinde; görüntü ekran çözünürlüğünde üretilir
   const iw = (Wm + v.step) * s, ih = (Hm + v.step) * s;
   ctx.drawImage(sliceImage(k, sc, iw, ih), X(-v.step / 2), Y(Hm + v.step / 2), iw, ih);
+  if ($("#sGrid").checked) {
+    ctx.strokeStyle = "rgba(90,90,90,0.75)"; ctx.lineWidth = 0.8; ctx.setLineDash([4, 3]); ctx.beginPath();
+    const [tx, ty] = mapTicks(w, h, !opts.labels);
+    for (const t of tx) { ctx.moveTo(X(t), y0); ctx.lineTo(X(t), y0 + h); }
+    for (const t of ty) { ctx.moveTo(x0, Y(t)); ctx.lineTo(x0 + w, Y(t)); }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  if ($("#sCont").checked) {
+    const levels = contourLevels(sc), segs = sliceContours(k, sc, levels), st = v.step;
+    ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = opts.labels ? 0.9 : 0.6; ctx.beginPath();
+    for (const q of segs) for (let i = 0; i < q.length; i += 4) { ctx.moveTo(X(q[i] * st), Y(q[i + 1] * st)); ctx.lineTo(X(q[i + 2] * st), Y(q[i + 3] * st)); }
+    ctx.stroke();
+    if (opts.labels && $("#sContLab").checked) {
+      const full = (x, y) => isFinite(bilin((i, j) => at(k, j, i), v.nx, v.ny, (x - x0) / s / st, (y0 + h - y) / s / st));
+      placeLabels(ctx, levels, segs.map((q) => {
+        const c = []; for (let i = 0; i < q.length; i += 24) c.push([X((q[i] + q[i + 2]) / 2 * st), Y((q[i + 1] + q[i + 3]) / 2 * st)]); return c;
+      }), ([x, y], lw) => x - lw / 2 > x0 && x + lw / 2 < x0 + w && y - 8 > y0 && y + 8 < y0 + h &&
+        [[-1, -1], [1, -1], [-1, 1], [1, 1]].every(([a, b]) => full(x + a * lw / 2, y + b * 7)));
+    }
+  }
   if (opts.lines) {
     ctx.strokeStyle = css("--elec"); ctx.fillStyle = css("--elec"); ctx.lineWidth = 1;
     for (const t of v.traces) {
@@ -296,18 +379,24 @@ function drawColorbar(ctx, sc, x, y, h) {
   for (let i = 0; i <= n; i += step) { const l = sc.lo + (sc.hi - sc.lo) * i / n; ctx.fillText(fmtRho(Math.pow(10, l)), x + 21, y + h - i * bh); }
   ctx.save(); ctx.translate(x + 64, y + h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("Özdirenç (Ω·m)", 0, 0); ctx.restore();
 }
+// harita eksen işaretleri (yerel metre): eksen yazıları ve ızgara aynı değerleri kullanır
+function mapTicks(w, h, small) {
+  const v = G.vol, o = v.origin, Wm = (v.nx - 1) * v.step, Hm = (v.ny - 1) * v.step;
+  return [niceTicks(o[0], o[0] + Wm, Math.max(2, Math.floor(w / (small ? 60 : 90)))).map((t) => t - o[0]),
+    niceTicks(o[1], o[1] + Hm, Math.max(2, Math.floor(h / 50))).map((t) => t - o[1])];
+}
 function axesFor(ctx, P) {
-  const v = G.vol, o = v.origin, Wm = P.w / P.s, Hm = P.h / P.s;
+  const v = G.vol, o = v.origin, [tx, ty] = mapTicks(P.w, P.h);
   ctx.fillStyle = css("--fg2"); ctx.strokeStyle = css("--fg3"); ctx.font = "11px Segoe UI, sans-serif";
   const big = Math.abs(o[0]) >= 1000 || Math.abs(o[1]) >= 1000;
   ctx.textAlign = "center"; ctx.textBaseline = "top";
-  for (const t of niceTicks(o[0], o[0] + Wm, Math.max(2, Math.floor(P.w / 90)))) {
-    const x = P.X(t - o[0]); ctx.beginPath(); ctx.moveTo(x, P.y0 + P.h); ctx.lineTo(x, P.y0 + P.h + 4); ctx.stroke();
+  for (const q of tx) {
+    const x = P.X(q), t = +(q + o[0]).toFixed(6); ctx.beginPath(); ctx.moveTo(x, P.y0 + P.h); ctx.lineTo(x, P.y0 + P.h + 4); ctx.stroke();
     ctx.fillText(big ? t.toFixed(0) : fmt(t, 1), x, P.y0 + P.h + 6);
   }
   ctx.textAlign = "right"; ctx.textBaseline = "middle";
-  for (const t of niceTicks(o[1], o[1] + Hm, Math.max(2, Math.floor(P.h / 50)))) {
-    const y = P.Y(t - o[1]); ctx.beginPath(); ctx.moveTo(P.x0 - 4, y); ctx.lineTo(P.x0, y); ctx.stroke();
+  for (const q of ty) {
+    const y = P.Y(q), t = +(q + o[1]).toFixed(6); ctx.beginPath(); ctx.moveTo(P.x0 - 4, y); ctx.lineTo(P.x0, y); ctx.stroke();
     ctx.fillText(big ? t.toFixed(0) : fmt(t, 1), P.x0 - 6, y);
   }
   ctx.textAlign = "center"; ctx.textBaseline = "bottom";
@@ -325,7 +414,7 @@ function drawSlices() {
   lastPanel = null;
   if (!G.vol) return;
   const sc = scale(), v = G.vol;
-  const opts = { lines: $("#sShowLines").checked, names: $("#sNames").checked, dots: true };
+  const opts = { lines: $("#sShowLines").checked, names: $("#sNames").checked, dots: true, labels: true };
   if (G.mode === "one") {
     const big = Math.abs(v.origin[0]) >= 1000 || Math.abs(v.origin[1]) >= 1000;
     const P = drawPanel(ctx, G.k, sc, big ? 84 : 66, 34, W - (big ? 84 : 66) - 110, H - 34 - 50, opts);
@@ -420,7 +509,7 @@ function worldFn() {
 function rgbF(c) { return [c[0] / 255, c[1] / 255, c[2] / 255]; }
 function buildGeom() {
   const gl = gl3.gl, v = G.vol, w = worldFn();
-  for (const b of Object.values(gl3.bufs)) if (b && b.buf) { gl.deleteBuffer(b.buf); if (b.nbuf) gl.deleteBuffer(b.nbuf); }
+  for (const b of Object.values(gl3.bufs).flat()) if (b && b.buf) { gl.deleteBuffer(b.buf); if (b.nbuf) gl.deleteBuffer(b.nbuf); }
   gl3.bufs = {};
   const Wm = (v.nx - 1) * v.step, Hm = (v.ny - 1) * v.step, D = v.depths[v.nz - 1];
   // çerçeve
@@ -431,6 +520,12 @@ function buildGeom() {
   const tr = [];
   for (const t of v.traces) for (let i = 0; i < t.xy.length - 1; i++) tr.push(...w(t.xy[i][0], t.xy[i][1], 0), ...w(t.xy[i + 1][0], t.xy[i + 1][1], 0));
   gl3.bufs.tr = { buf: arrBuf(new Float32Array(tr)), n: tr.length / 3 };
+  // ızgara: kutunun altı yüzü (çizerken yalnız arkada kalanlar kullanılır)
+  const [gx, gy, gd] = boxTicks(), face = (add) => { const q = []; add((a, b) => q.push(...w(...a), ...w(...b))); return { buf: arrBuf(new Float32Array(q)), n: q.length / 3 }; };
+  const horiz = (d) => face((L) => { gx.forEach((x) => L([x, 0, d], [x, Hm, d])); gy.forEach((y) => L([0, y, d], [Wm, y, d])); });
+  const wallX = (x) => face((L) => { gy.forEach((y) => L([x, y, 0], [x, y, D])); gd.forEach((d) => L([x, 0, d], [x, Hm, d])); });
+  const wallY = (y) => face((L) => { gx.forEach((x) => L([x, y, 0], [x, y, D])); gd.forEach((d) => L([0, y, d], [Wm, y, d])); });
+  Object.assign(gl3.bufs, { gTop: horiz(0), gBot: horiz(D), gX0: wallX(0), gX1: wallX(Wm), gY0: wallY(0), gY1: wallY(Hm) });
   // izoyüzeyler: dünya koordinatları + yüz normalleri
   gl3.bufs.iso = G.iso.map((s) => {
     const T = s.tris, n = T.length / 3, P = new Float32Array(n * 3), N = new Float32Array(n * 3);
@@ -443,6 +538,13 @@ function buildGeom() {
     return { buf: arrBuf(P), nbuf: arrBuf(N), n, level: s.level };
   });
   gl3.geomDirty = false; gl3.slicesDirty = true;
+}
+// 3B ızgara değerleri: yerel x, yerel y, derinlik
+function boxTicks() {
+  const v = G.vol, o = v.origin, Wm = (v.nx - 1) * v.step, Hm = (v.ny - 1) * v.step, m = Math.max(Wm, Hm);
+  const n = (L) => Math.max(4, Math.round(7 * L / m));
+  return [niceTicks(o[0], o[0] + Wm, n(Wm)).map((t) => t - o[0]), niceTicks(o[1], o[1] + Hm, n(Hm)).map((t) => t - o[1]),
+    niceTicks(0, v.depths[v.nz - 1], 4)];
 }
 function arrBuf(a) { const gl = gl3.gl, b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); return b; }
 function texFrom(img) {
@@ -459,7 +561,7 @@ function texFrom(img) {
 // eksen kesiti: dokusu ve dörtgeni
 function buildSlices() {
   const gl = gl3.gl, v = G.vol, w = worldFn(), sc = scale();
-  for (const s of Object.values(gl3.tex)) { if (s) { gl.deleteTexture(s.tex); gl.deleteBuffer(s.buf); } }
+  for (const s of Object.values(gl3.tex)) { if (s) { gl.deleteTexture(s.tex); [s.buf, s.grid && s.grid.buf, s.cont && s.cont.buf].forEach((b) => b && gl.deleteBuffer(b)); } }
   gl3.tex = {};
   const Wm = (v.nx - 1) * v.step, Hm = (v.ny - 1) * v.step, D = v.depths[v.nz - 1], d0 = v.depths[0];
   // dokular ızgaradan ~8 kat ince (en çok ~1024 piksel) üretilir: renk bantları keskin
@@ -472,23 +574,57 @@ function buildSlices() {
     const d = [...p00, 0, 0, ...p10, 1, 0, ...p11, 1, 1, ...p00, 0, 0, ...p11, 1, 1, ...p01, 0, 1];
     return arrBuf(new Float32Array(d));
   };
+  // kesit üzerindeki çizgiler; W3(u, v): düğüm koordinatı -> dünya, t1/t2: ızgara değerleri (düğüm koordinatı)
+  const levels = contourLevels(sc), wantC = $("#sCont").checked, wantG = $("#sGrid").checked;
+  const [gx, gy, gd] = boxTicks(), kz = (d) => (v.nz < 2 ? 0 : (d - d0) / (D - d0) * (v.nz - 1)), dz = (k) => d0 + (v.nz < 2 ? 0 : k / (v.nz - 1) * (D - d0));
+  const nx1 = gx.map((x) => x / v.step), ny1 = gy.map((y) => y / v.step), nz1 = gd.map(kz).filter((k) => k >= 0);
+  const deco = (s, get, n1, n2, W3, t1, t2) => {
+    const toBuf = (q) => { const a = new Float32Array(q.length / 2 * 3); for (let i = 0; i < q.length; i += 2) a.set(W3(q[i], q[i + 1]), i / 2 * 3); return { buf: arrBuf(a), n: q.length / 2 }; };
+    if (wantG) {                                             // yalnız dolu hücrelerin üzerinde
+      const q = [], run = (n, P) => { for (let i = 0; i < (n - 1) * 2; i++) { const a = P(i / 2), b = P((i + 1) / 2), m = P((i + 0.5) / 2); if (isFinite(bilin(get, n1, n2, m[0], m[1]))) q.push(...a, ...b); } };
+      t1.forEach((u) => run(n2, (x) => [u, x])); t2.forEach((x) => run(n1, (u) => [u, x]));
+      s.grid = toBuf(q);
+    }
+    if (wantC) {
+      const segs = contourSegs(get, n1, n2, levels, false); let q = []; for (const g of segs) q = q.concat(g);
+      s.cont = toBuf(q);
+      s.lab = segs.map((g) => { const c = []; for (let i = 0; i < g.length; i += 24) c.push(W3((g[i] + g[i + 2]) / 2, (g[i + 1] + g[i + 3]) / 2)); return c; });
+    }
+  };
   // derinlik dilimleri tam derinlikte değil, ilk seviyeden itibaren
   if ($("#zOn").checked) {
     const k = Math.round(+$("#zPos").value * (v.nz - 1)), d = v.depths[k];
     gl3.tex.z = { tex: texFrom(px(v.nx, v.ny, (i, j) => at(k, j, i))),
-      buf: quad(w(0, 0, d), w(Wm, 0, d), w(Wm, Hm, d), w(0, Hm, d)) };
+      buf: quad(w(0, 0, d), w(Wm, 0, d), w(Wm, Hm, d), w(0, Hm, d)), axis: 1, c: w(0, 0, d)[1] };
+    deco(gl3.tex.z, (i, j) => at(k, j, i), v.nx, v.ny, (a, b) => w(a * v.step, b * v.step, d), nx1, ny1);
   }
   if ($("#yOn").checked) {
     const j = Math.round(+$("#yPos").value * (v.ny - 1)), y = j * v.step;
     gl3.tex.y = { tex: texFrom(px(v.nx, v.nz, (i, k) => at(k, j, i))),
-      buf: quad(w(0, y, d0), w(Wm, y, d0), w(Wm, y, D), w(0, y, D)) };
+      buf: quad(w(0, y, d0), w(Wm, y, d0), w(Wm, y, D), w(0, y, D)), axis: 2, c: w(0, y, 0)[2] };
+    deco(gl3.tex.y, (i, k) => at(k, j, i), v.nx, v.nz, (a, b) => w(a * v.step, y, dz(b)), nx1, nz1);
   }
   if ($("#xOn").checked) {
     const i = Math.round(+$("#xPos").value * (v.nx - 1)), x = i * v.step;
     gl3.tex.x = { tex: texFrom(px(v.ny, v.nz, (j, k) => at(k, j, i))),
-      buf: quad(w(x, 0, d0), w(x, Hm, d0), w(x, Hm, D), w(x, 0, D)) };
+      buf: quad(w(x, 0, d0), w(x, Hm, d0), w(x, Hm, D), w(x, 0, D)), axis: 0, c: w(x, 0, 0)[0] };
+    deco(gl3.tex.x, (j, k) => at(k, j, i), v.ny, v.nz, (a, b) => w(x, a * v.step, dz(b)), ny1, nz1);
   }
   gl3.slicesDirty = false;
+}
+// p noktası ile göz arasında başka bir kesit düzleminin dolu bölgesi var mı (etiketler için)
+function hiddenBySlice(p, eye, self) {
+  const v = G.vol, vex = +$("#vex").value || 1, D = v.depths[v.nz - 1], d0 = v.depths[0];
+  for (const s of Object.values(gl3.tex)) {
+    if (s === self) continue;
+    const a = s.axis, t = (s.c - p[a]) / (eye[a] - p[a]);
+    if (!(t > 1e-4 && t < 1)) continue;
+    const q = p.map((x, i) => x + t * (eye[i] - x));
+    const i = Math.round((q[0] + (v.nx - 1) * v.step / 2) / v.step), j = Math.round(((v.ny - 1) * v.step / 2 - q[2]) / v.step);
+    const k = v.nz < 2 ? 0 : Math.round((D / 2 - q[1] / vex - d0) / (D - d0) * (v.nz - 1));
+    if (i >= 0 && j >= 0 && k >= 0 && i < v.nx && j < v.ny && k < v.nz && isFinite(at(k, j, i))) return true;
+  }
+  return false;
 }
 function resetView(redraw = true) {
   if (!G.vol) return;
@@ -534,7 +670,12 @@ function draw3d() {
     const el = css("--elec").match(/[0-9a-f]{2}/gi) || ["e8", "e8", "e8"];
     lines(gl3.bufs.tr, [parseInt(el[0], 16) / 255, parseInt(el[1], 16) / 255, parseInt(el[2], 16) / 255, 1]);
   }
-  // kesitler
+  if ($("#sGrid").checked) {               // göze göre arkada kalan üç yüz
+    const b = gl3.bufs, col = [0.5, 0.5, 0.5, 1];
+    lines(eye[1] > 0 ? b.gBot : b.gTop, col); lines(eye[0] > 0 ? b.gX0 : b.gX1, col); lines(eye[2] > 0 ? b.gY1 : b.gY0, col);
+  }
+  // kesitler (çizgilerle çakışmasın diye derinlikte biraz geri itilir)
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1, 2);
   const pt = gl3.progs.tex; gl.useProgram(pt);
   gl.uniformMatrix4fv(gl.getUniformLocation(pt, "M"), false, M);
   const tp = gl.getAttribLocation(pt, "p"), tuv = gl.getAttribLocation(pt, "uv");
@@ -545,7 +686,9 @@ function draw3d() {
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.uniform1i(gl.getUniformLocation(pt, "s"), 0);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
   }
-  gl.disableVertexAttribArray(tuv);
+  gl.disableVertexAttribArray(tuv); gl.disable(gl.POLYGON_OFFSET_FILL);
+  gl.useProgram(pl);
+  for (const s of Object.values(gl3.tex)) { lines(s.grid, [0.35, 0.35, 0.35, 1]); lines(s.cont, [0.05, 0.05, 0.05, 1]); }
   // izoyüzeyler (saydam)
   const pm = gl3.progs.mesh; gl.useProgram(pm);
   gl.uniformMatrix4fv(gl.getUniformLocation(pm, "M"), false, M);
@@ -564,10 +707,10 @@ function draw3d() {
   }
   gl.disableVertexAttribArray(mn);
   gl.depthMask(true); gl.disable(gl.BLEND);
-  overlay3d(ov, M, r.width, r.height, sc);
+  overlay3d(ov, M, r.width, r.height, sc, eye);
 }
 // 3B üzerine yazılar: köşe koordinatları, derinlik, kuzey, renk çubuğu, izoyüzey açıklaması
-function overlay3d(ov, M, W, H, sc) {
+function overlay3d(ov, M, W, H, sc, eye) {
   const v = G.vol, w = worldFn(), ctx = ov.ctx, o = v.origin;
   const proj = (p) => {
     const x = M[0] * p[0] + M[4] * p[1] + M[8] * p[2] + M[12], y = M[1] * p[0] + M[5] * p[1] + M[9] * p[2] + M[13];
@@ -578,10 +721,25 @@ function overlay3d(ov, M, W, H, sc) {
   const big = Math.abs(o[0]) >= 1000 || Math.abs(o[1]) >= 1000, f = (t) => (big ? t.toFixed(0) : fmt(t, 1));
   ctx.font = "11px Segoe UI, sans-serif"; ctx.fillStyle = css("--fg2"); ctx.textAlign = "center"; ctx.textBaseline = "middle";
   const label = (p, t) => { const s = proj(w(...p)); if (s) ctx.fillText(t, s[0], s[1]); };
+  if ($("#sCont").checked && $("#sContLab").checked) {
+    const levels = contourLevels(sc), cands = levels.map(() => []);
+    for (const s of Object.values(gl3.tex)) (s.lab || []).forEach((L, li) => L.forEach((p) => { const q = proj(p); if (q && cands[li]) cands[li].push([q[0], q[1], p, s]); }));
+    placeLabels(ctx, levels, cands, ([x, y, p, s], lw) => x > lw && y > 10 && x < W - 110 && y < H - 10 && !hiddenBySlice(p, eye, s));
+  }
+  const grid = $("#sGrid").checked, off = 0.05 * Math.max(Wm, Hm);
+  if (grid) {                               // ızgara değerleri: kutunun göze yakın kenarlarında, kesitlerin dışında
+    const [gx, gy, gd] = boxTicks(), e = eye[1] > 0 ? D : 0, nx0 = eye[0] < 0, ny0 = eye[2] > 0;
+    const xs = (m) => (nx0 ? -m * off : Wm + m * off), ys = (m) => (ny0 ? -m * off : Hm + m * off);
+    gx.forEach((x) => label([x, ys(1), e], f(o[0] + x))); gy.forEach((y) => label([xs(1), y, e], f(o[1] + y)));
+    gd.forEach((d) => d !== e && label([xs(0.8), ny0 ? Hm + 0.8 * off : -0.8 * off, d], `${+d.toFixed(3)} m`));
+    label([Wm / 2, ys(2.4), e], big ? "Doğu (m)" : "x (m)"); label([xs(2.6), Hm / 2, e], big ? "Kuzey (m)" : "y (m)");
+  }
   if ($("#dBox").checked) {
-    label([0, -0.06 * Hm, 0], `${big ? "D" : "x"} ${f(o[0])}`); label([Wm, -0.06 * Hm, 0], f(o[0] + Wm));
-    label([-0.06 * Wm, Hm, 0], `${big ? "K" : "y"} ${f(o[1] + Hm)}`);
-    label([-0.04 * Wm, 0, 0], "0 m"); label([-0.04 * Wm, 0, D], `${fmt(D)} m`);
+    if (!grid) {
+      label([0, -0.06 * Hm, 0], `${big ? "D" : "x"} ${f(o[0])}`); label([Wm, -0.06 * Hm, 0], f(o[0] + Wm));
+      label([-0.06 * Wm, Hm, 0], `${big ? "K" : "y"} ${f(o[1] + Hm)}`);
+      label([-0.04 * Wm, 0, 0], "0 m"); label([-0.04 * Wm, 0, D], `${fmt(D)} m`);
+    }
     const a = proj(w(Wm * 0.5, Hm * 1.02, 0)), b = proj(w(Wm * 0.5, Hm * 1.12, 0));
     if (a && b) {
       ctx.strokeStyle = css("--fg"); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
@@ -635,6 +793,7 @@ function setView(v) {
   LS.set("geo.view", v);
   draw();
 }
+function syncContour() { const off = !$("#sCont").checked; $("#sContLab").disabled = off; $("#sContEv").disabled = off; }
 function togglePlay() {
   if (G.play) { clearInterval(G.play); G.play = null; $("#btnPlay").textContent = "▶"; return; }
   if (!G.vol) return;
@@ -681,6 +840,7 @@ function bind() {
   $("#cCmap").addEventListener("change", () => { if ($("#cCmap").value === "earthimager") $("#cN").value = 16; });
   ["cCmap", "cRev", "cN", "cMin", "cMax"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));
   ["sShowLines", "sNames", "dBox", "isoAlpha"].forEach((id) => $("#" + id).addEventListener(id === "isoAlpha" ? "input" : "change", () => { saveOpts(); draw(); }));
+  ["sGrid", "sCont", "sContLab", "sContEv"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); syncContour(); gl3.slicesDirty = true; draw(); }));
   ["xOn", "yOn", "zOn"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));
   ["xPos", "yPos", "zPos"].forEach((id) => $("#" + id).addEventListener("input", () => { gl3.slicesDirty = true; requestDraw(); }));
   $("#vex").addEventListener("input", () => { saveOpts(); gl3.geomDirty = true; requestDraw(); });
@@ -714,7 +874,7 @@ function bind() {
   if (view.cmap && COLORMAPS[view.cmap]) $("#cCmap").value = view.cmap;
   if (view.cmapRev) $("#cRev").checked = true;
   if (view.ncolors) $("#cN").value = view.ncolors;
-  loadOpts();
+  loadOpts(); syncContour();
   bind();
   setView(LS.get("geo.view", "slices"));
   await loadLines();

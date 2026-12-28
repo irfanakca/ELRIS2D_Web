@@ -79,6 +79,17 @@
         </div>
       </section>
 
+      <section id="lineCtl">
+        <h3>Çizgiler <span class="h-sub">dilimler ve 3B</span></h3>
+        <label class="chk" title="Eksen değerlerinden geçen koordinat ızgarası"><input type="checkbox" id="sGrid"> Izgara (grid) çizgileri</label>
+        <label class="chk" title="Renk bandı sınırlarında eş özdirenç çizgileri"><input type="checkbox" id="sCont"> Kontur çizgileri</label>
+        <label class="chk" title="Kontur çizgilerinin üzerine değerlerini yaz (tek dilim ve 3B görünümde)"><input type="checkbox" id="sContLab" checked> Kontur değerlerini göster</label>
+        <div class="grid2">
+          <label>Kontur aralığı</label>
+          <select id="sContEv"><option value="1">Her renk sınırı</option><option value="2" selected>Her 2. sınır</option><option value="3">Her 3. sınır</option><option value="4">Her 4. sınır</option></select>
+        </div>
+      </section>
+
       <section id="sliceCtl">
         <h3>Derinlik dilimleri</h3>
         <div class="seg sm" id="sliceMode">
