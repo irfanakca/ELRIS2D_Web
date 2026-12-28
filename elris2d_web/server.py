@@ -505,6 +505,32 @@ def job_status(jid):
     return jsonify(out)
 
 
+@app.post("/api/modelinfo")
+def model_info():
+    """Ters çözüm yapmadan model ızgarasının boyutu (sıklık ayarı önizlemesi)."""
+    js = request.json
+    try:
+        s = read_dat(js["path"])
+        if js.get("mask"):
+            s, _ = _apply_mask(s, js["mask"])
+        valid = {f.name for f in fields(InvOptions)}
+        o = InvOptions(**{k: v for k, v in (js.get("options") or {}).items() if k in valid and v is not None and v != ""})
+        from .core.fwd import make_model
+        m = make_model(s, dict(first_layer=o.first_layer, first_layer_factor=o.first_layer_factor,
+                               layer_factor=o.layer_factor, depth_factor=o.depth_factor, half_width=o.half_width,
+                               max_block_ratio=o.max_block_ratio, trapezoid=o.trapezoid, cell_kind=o.cell_kind,
+                               density=o.density))
+        th = np.diff(np.concatenate([[0.0], m.layer_depths]))
+        out = {"cells": int(m.nblocks), "n": int(s.n), "layers": int(len(m.layer_depths)),
+               "cols": int(len(m.col_edges) - 1), "t1": float(th[0]), "zmax": float(m.layer_depths[-1]),
+               "unit": float(s.unit), "kind": o.cell_kind}
+        if m.cells is not None:
+            out["cols"] = None
+        return jsonify(out)
+    except Exception as e:
+        return jsonify({"error": str(e)}), 400
+
+
 @app.post("/api/grid")
 def grid():
     js = request.json
@@ -610,6 +636,211 @@ def save_to_disk():
                 fh.write(r.get_data(as_text=True))
             out.append(p)
     return jsonify({"saved": out})
+
+
+# ---------------------------------------------------------------- harita / 3B (hat konumları)
+VOLS: dict[str, dict] = {}
+
+
+def _read_record(data_path: str) -> dict | None:
+    import json
+    p = _find_result(data_path)
+    if not p:
+        return None
+    try:
+        with open(p, encoding="utf-8") as fh:
+            rec = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if rec.get("format") != "ELRIS2D_Web result" or not rec.get("history"):
+        return None
+    try:
+        st = os.stat(data_path)
+        d = rec.get("data", {})
+        rec["_stale"] = d.get("size") != st.st_size or abs(d.get("mtime", 0) - st.st_mtime) > 2
+    except OSError:
+        rec["_stale"] = False
+    rec["_file"] = p
+    return rec
+
+
+def _line_info(path: str) -> dict:
+    from .core.geo import read_loc, loc_path_for
+    out = {"path": path, "name": os.path.basename(path)}
+    try:
+        s = read_dat(path)
+        el = np.sort(s.electrodes()[:, 0])
+        out.update(n_el=int(len(el)), spacing=float(s.unit), x0=float(el[0]), x1=float(el[-1]),
+                   doi=float(np.nanmax(median_depth(s))))
+    except Exception as e:
+        out["error"] = f"okunamadı: {e}"
+        return out
+    lp = loc_path_for(path)
+    out["loc_path"] = lp
+    if os.path.isfile(lp):
+        try:
+            L = read_loc(lp)
+            out["loc"] = {"start": L.start.tolist(), "end": L.end.tolist(), "length": L.length,
+                          "azimuth": L.azimuth, "points": int(len(L.points)),
+                          "per_electrode": bool(len(L.points) == out["n_el"] and len(L.points) > 2)}
+        except Exception as e:
+            out["loc_error"] = str(e)
+    rec = _read_record(path)
+    if rec:
+        h = rec["history"][-1]
+        out["result"] = {"rms": h.get("rms"), "iters": len(rec["history"]) - 1, "stale": rec["_stale"],
+                         "saved": rec.get("saved"), "kind": (rec.get("model") or {}).get("kind", "rect")}
+    return out
+
+
+def _line_grid(path: str):
+    """Kayıtlı ters çözüm modelini düzenli x–derinlik ızgarasına alır ve .loc ile
+    (doğu, kuzey)'ye taşır."""
+    from .core.geo import read_loc, loc_path_for, LineGrid
+    s = read_dat(path)
+    el = np.sort(s.electrodes()[:, 0])
+    rec = _read_record(path)
+    if not rec:
+        raise ValueError("kayıtlı ters çözüm sonucu yok")
+    L = read_loc(loc_path_for(path))
+    g = _smooth_any(rec["model"], rec["history"][-1]["rho"], xr=(float(el[0]), float(el[-1])))
+    G = np.asarray(g["log10"], float).reshape(g["nz"], g["nx"])
+    gx = np.linspace(g["x0"], g["x1"], g["nx"])
+    gz = np.linspace(g["z0"], g["z1"], g["nz"])
+    # hat boyunca ~ elektrot aralığının 1/4'ü kadar örnek yeter
+    keep = max(1, int(round(g["nx"] / max(4 * (len(el) - 1), 2))))
+    gx, G = gx[::keep], G[:, ::keep]
+    return LineGrid(os.path.splitext(os.path.basename(path))[0], L.positions(gx, el), gz, G,
+                    L.positions(el, el), rec["history"][-1].get("rms")), float(np.nanmax(median_depth(s)))
+
+
+def _b64(a) -> str:
+    import base64
+    return base64.b64encode(np.ascontiguousarray(a, dtype="<f4").tobytes()).decode("ascii")
+
+
+@app.post("/api/geo/lines")
+def geo_lines():
+    paths = request.json.get("paths", [])
+    return jsonify({"lines": [_line_info(p) for p in paths]})
+
+
+@app.post("/api/geo/genloc")
+def geo_genloc():
+    """Şerit metre / pusula ile kurulan arazi: tek bir başlangıç noktası, azimut ve hat
+    aralığından her hat için .loc dosyası yazar (listedeki sırayla; ilk hat başlangıçta)."""
+    from .core.geo import generate_positions, write_loc, loc_path_for
+    js = request.json
+    paths = js.get("paths", [])
+    try:
+        origin = (float(js.get("x", 0)), float(js.get("y", 0)))
+        az, sp = float(js.get("azimuth", 90)), float(js.get("line_spacing", 0))
+    except (TypeError, ValueError):
+        return jsonify({"error": "başlangıç, azimut ve hat aralığı sayı olmalı"}), 400
+    side = "left" if js.get("side") == "left" else "right"
+    overwrite = bool(js.get("overwrite"))
+    written, skipped, errors = [], [], []
+    for i, p in enumerate(paths):
+        lp = loc_path_for(p)
+        if os.path.exists(lp) and not overwrite:
+            skipped.append(os.path.basename(lp))
+            continue
+        try:
+            el = read_dat(p).electrodes()[:, 0]
+            pos = generate_positions(el, origin=origin, azimuth_deg=az, line_index=i, line_spacing=sp, side=side)
+            write_loc(lp, pos, f"ELRIS2D_Web: başlangıç ({origin[0]:g}, {origin[1]:g}), azimut {az:g}°, "
+                               f"hat {i + 1}, aralık {sp:g} m ({'sağ' if side == 'right' else 'sol'})")
+            written.append(os.path.basename(lp))
+        except Exception as e:
+            errors.append(f"{os.path.basename(p)}: {e}")
+    return jsonify({"written": written, "skipped": skipped, "errors": errors})
+
+
+@app.post("/api/geo/volume")
+def geo_volume():
+    from .core.geo import build_volume
+    js = request.json
+    lines, skipped, dois = [], [], []
+    for p in js.get("paths", []):
+        try:
+            lg, doi = _line_grid(p)
+            lines.append(lg); dois.append(doi)
+        except Exception as e:
+            skipped.append(f"{os.path.basename(p)}: {e}")
+    if not lines:
+        return jsonify({"error": "kullanılabilir hat yok (her hat için .loc ve kayıtlı ters çözüm gerekli)",
+                        "skipped": skipped}), 400
+
+    def num(k):
+        v = js.get(k)
+        try:
+            return float(v) if v not in (None, "") else None
+        except (TypeError, ValueError):
+            return None
+    n_levels = int(num("n_levels") or 20)
+    n_levels = max(2, min(n_levels, 80))
+    zmax = num("zmax") or min(dois)
+    zmax = min(zmax, min(float(l.depth[-1]) for l in lines))
+    depths = np.linspace(zmax / n_levels, zmax, n_levels)
+    try:
+        V = build_volume(lines, depths=depths, step=num("step"), halfwidth=num("halfwidth"))
+    except Exception as e:
+        return jsonify({"error": str(e), "skipped": skipped}), 400
+    vid = uuid.uuid4().hex[:10]
+    VOLS[vid] = {"vol": V, "created": time.time()}
+    for k in sorted(VOLS, key=lambda q: VOLS[q]["created"])[:-6]:   # bellekte son 6 hacim
+        VOLS.pop(k, None)
+    ox, oy = float(V.x[0]), float(V.y[0])
+    fin = V.log10[np.isfinite(V.log10)]
+    return jsonify({
+        "id": vid, "origin": [ox, oy], "step": float(V.x[1] - V.x[0]) if len(V.x) > 1 else 1.0,
+        "nx": len(V.x), "ny": len(V.y), "nz": len(V.z), "depths": V.z.tolist(),
+        "halfwidth": V.halfwidth, "data": _b64(V.log10),
+        "range": [float(np.percentile(fin, 2)), float(np.percentile(fin, 98))] if fin.size else [0, 3],
+        "minmax": [float(fin.min()), float(fin.max())] if fin.size else [0, 3],
+        "traces": [{"name": n, "xy": (np.asarray(P) - [ox, oy]).round(3).tolist()} for n, P in V.traces],
+        "rms": [l.rms for l in lines], "skipped": skipped, "lines": [l.name for l in lines],
+    })
+
+
+@app.post("/api/geo/iso")
+def geo_iso():
+    from .core.geo import isosurface
+    js = request.json
+    rec = VOLS.get(js.get("id"))
+    if not rec:
+        return jsonify({"error": "hacim bulunamadı; yeniden oluşturun"}), 404
+    V = rec["vol"]
+    x, y = V.x - V.x[0], V.y - V.y[0]
+    out = []
+    for lev in js.get("levels", []):
+        try:
+            lev = float(lev)
+        except (TypeError, ValueError):
+            continue
+        if lev <= 0:
+            continue
+        T = isosurface(V.log10, x, y, V.z, np.log10(lev))
+        if len(T) > 400_000:                       # tarayıcıyı boğmasın
+            T = T[np.linspace(0, len(T) - 1, 400_000).astype(int)]
+        out.append({"level": lev, "n": int(len(T)), "tris": _b64(T.reshape(-1))})
+    return jsonify({"surfaces": out})
+
+
+@app.get("/api/geo/export/<vid>")
+def geo_export(vid):
+    rec = VOLS.get(vid)
+    if not rec:
+        return jsonify({"error": "hacim bulunamadı"}), 404
+    V = rec["vol"]
+    Z, Y, X = np.meshgrid(V.z, V.y, V.x, indexing="ij")
+    ok = np.isfinite(V.log10)
+    buf = io.StringIO()
+    buf.write("x_dogu,y_kuzey,derinlik,ozdirenc_ohmm\n")
+    for a, b, c, d in zip(X[ok], Y[ok], Z[ok], 10 ** V.log10[ok]):
+        buf.write(f"{a:.3f},{b:.3f},{c:.3f},{d:.5g}\n")
+    return Response(buf.getvalue(), mimetype="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=elris2d_hacim.csv"})
 
 
 def main(argv: list[str] | None = None) -> None:
