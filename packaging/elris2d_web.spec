@@ -65,4 +65,5 @@ exe = EXE(
     upx=False,
     strip=False,
     version=VERSION_INFO,
+    icon=os.path.join(SPECPATH, "elris2d.ico"),   # logo (elris2d_web/web/logo.svg) 16–256 px
 )
