@@ -80,6 +80,13 @@ elris2d-web --dir samples
 * Veri ayıklama (tıkla/sürükle), hatalı veri çıkarma, XYZ / blok / veri dışa aktarma, PNG
 * Toplu ters çözüm: dosya listesinde Ctrl+tık / Shift+tık (ya da Ctrl+A) ile birden çok dosya
   seçilir, **▶ Seçilenleri çöz** hepsini aynı ayarlarla sırayla çözer ve her sonucu dosyanın yanına kaydeder
+* Model sıklığı (Model sekmesi): tek çarpanla (Seyrek … En sık, 0.5–4) katman kalınlığı, blok genişliği ve
+  Voronoi/üçgen hücre boyutu birlikte ayarlanır; ortaya çıkacak hücre sayısı ters çözümden önce gösterilir
+* **🗺 Harita / 3B** (ayrı sayfa): paralel / dağınık hatlar `.loc` dosyalarıyla (başlangıç–bitiş ya da
+  elektrot başına x y) konumlanır. Konum yoksa başlangıç noktası, azimut ve hat aralığından `.loc` üretilir.
+  Hatların kayıtlı ters çözümlerinden derinlik dilimi haritaları ve 3B hacim oluşturulur.
+  3B görünümde izoyüzeyler ile X/Y/derinlik kesitleri gösterilir; düşey abartma ayarlanabilir.
+  PNG ve hacim CSV (x, y, derinlik, ρ) olarak dışa aktarılabilir
 * Açık / koyu tema, klavye kısayolları
 
 Henüz desteklenmeyenler: kuyu (borehole) verileri, ekvatoryal dipol-dipol.
