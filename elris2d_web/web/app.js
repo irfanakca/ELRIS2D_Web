@@ -257,6 +257,13 @@ async function runBatch() {
       for (;;) {
         await new Promise((res) => setTimeout(res, 300));
         const q = await api(`/api/job/${r.job}?lite=1`);
+        // a server started before this version ignores ?lite=1 and sends the full history
+        if (q.rms === undefined && Array.isArray(q.history)) {
+          const h = q.history;
+          q.rms = h.length ? h[h.length - 1].rms : null;
+          q.rms0 = h.length && !q.round ? h[0].rms : null;
+          if (q.n_hist === undefined) q.n_hist = h.length;
+        }
         const itn = Math.max(0, q.n_hist - 1);
         if (itn !== it.it) { it.it = itn; updateRowBadge(p); }
         if (q.status === "hata") throw new Error(q.error || "bilinmeyen hata");
@@ -268,7 +275,7 @@ async function runBatch() {
       }
       if (it.state === "done") {
         const fe = S.allEntries.find((e) => e.path === p); if (fe) fe.has_result = true;
-        log(`  ${name(p)}: ${it.iters} iterasyon, RMS ${it.rms0.toFixed(2)} → ${it.rms.toFixed(2)} %` + (mask.length ? ` (${mask.length} veri çıkarıldı)` : ""), "o");
+        log(`  ${name(p)}: ${it.iters} iterasyon, RMS ${it.rms0 != null ? it.rms0.toFixed(2) : "?"} → ${it.rms != null ? it.rms.toFixed(2) : "?"} %` + (mask.length ? ` (${mask.length} veri çıkarıldı)` : ""), "o");
         if (p === S.loadedPath && !S.running) { await restoreSaved({ job: r.job, mask }); drawAll(); }
       } else log(`  ${name(p)}: durduruldu`, "w");
     } catch (e) {
@@ -279,7 +286,7 @@ async function runBatch() {
   }
   const b = S.batch, items = [...b.items.values()];
   const ok = items.filter((x) => x.state === "done"), bad = items.filter((x) => x.state === "error").length;
-  const rms = ok.map((x) => x.rms);
+  const rms = ok.map((x) => x.rms).filter((v) => v != null);
   log(`Toplu ters çözüm ${b.stop ? "durduruldu" : "bitti"}: ${ok.length}/${b.order.length} tamamlandı` + (bad ? `, ${bad} hata` : "") +
     (rms.length ? `, RMS ${Math.min(...rms).toFixed(2)}–${Math.max(...rms).toFixed(2)} %` : "") +
     `, toplam ${((performance.now() - b.t0) / 1000).toFixed(1)} s.` +
