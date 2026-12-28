@@ -151,6 +151,11 @@ input:focus, select:focus, button:focus-visible { outline: 1px solid var(--acc);
 .set-sec label.row2 span { display: flex; gap: 4px; align-items: center; }
 .set-sec label.row2 input { width: 64px !important; }
 .set-sec label.disabled { opacity: .45; }
+.set-sec .dens-row { display: flex; gap: 4px; align-items: center; }
+.set-sec .dens-row select { width: 84px; }
+.set-sec .dens-row input[type=number] { width: 56px; }
+.set-sec .hint { font-size: 11px; color: var(--fg3); margin: -2px 0 4px; }
+.set-sec .hint:empty { display: none; }
 .set-sec label.chk { justify-content: flex-start; }
 .presets { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .presets button.on { background: var(--sel); border-color: var(--acc); }

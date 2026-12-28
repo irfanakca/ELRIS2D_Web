@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ELRIS2D_Web – Harita / 3B</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="map.css">
+</head>
+<body>
+<div id="app">
+  <header id="toolbar">
+    <div class="brand"><span class="logo">◭</span> ELRIS<b>2D</b><span class="brand-sub">Harita / 3B</span></div>
+    <div class="tb-group">
+      <button id="btnBuild" class="primary" title="Seçili hatlardan derinlik dilimlerini ve 3B hacmi oluştur">▶ Hacmi oluştur</button>
+    </div>
+    <div class="tb-group seg" id="viewTabs">
+      <button data-view="slices" class="on" title="Derinlik dilimleri (harita görünümü)">▦ Derinlik dilimleri</button>
+      <button data-view="d3" title="3B: izoyüzeyler ve kesit düzlemleri">⬢ 3B görünüm</button>
+    </div>
+    <div class="tb-group">
+      <button id="btnPng" disabled title="Görünen çizimi PNG olarak indir">⤓ PNG</button>
+      <button id="btnCsv" disabled title="Hacmi (x, y, derinlik, ρ) CSV olarak indir">⤓ Hacim CSV</button>
+    </div>
+    <div class="spacer"></div>
+    <div class="tb-group">
+      <button id="btnTheme" title="Açık / koyu tema">◐ Tema</button>
+    </div>
+  </header>
+
+  <div id="main">
+    <aside id="side">
+      <section>
+        <h3>Hatlar <span class="h-sub" id="lineCount"></span>
+          <button id="btnReload" class="mini-btn" title="Hat bilgilerini yeniden oku (.loc / sonuç değiştiyse)">⟳</button></h3>
+        <div id="lineList" class="line-list"></div>
+        <div class="hint" id="lineHint"></div>
+      </section>
+
+      <details id="locGen">
+        <summary>.loc üret (şerit metre / pusula)</summary>
+        <div class="hint">Koordinat ölçülmemiş arazide: ilk işaretli hat başlangıç noktasından başlar ve azimut yönünde ilerler. Sonraki hatlar listedeki sırayla, hat aralığı kadar sağa ya da sola kayar. Sırayı ↑↓ ile değiştirebilirsiniz.</div>
+        <div class="grid2">
+          <label>Başlangıç x (doğu, m)</label><input type="number" id="gX" value="0" step="any">
+          <label>Başlangıç y (kuzey, m)</label><input type="number" id="gY" value="0" step="any">
+          <label>Azimut (°, 0 = K, 90 = D)</label><input type="number" id="gAz" value="90" step="any">
+          <label>Hat aralığı (m)</label><input type="number" id="gSp" value="1" step="any" min="0">
+          <label>Sonraki hatlar</label>
+          <select id="gSide"><option value="right">ilerleme yönünün sağında</option><option value="left">ilerleme yönünün solunda</option></select>
+        </div>
+        <label class="chk"><input type="checkbox" id="gOver"> Var olan .loc dosyalarının üzerine yaz</label>
+        <button id="btnGen" class="wide">İşaretli hatlar için .loc yaz</button>
+      </details>
+
+      <section>
+        <h3>Hacim</h3>
+        <div class="grid2">
+          <label title="Derinlik dilimi sayısı">Derinlik seviyesi</label><input type="number" id="oLevels" value="20" min="2" max="80" step="1">
+          <label title="Boş: hatların araştırma derinliklerinin en küçüğü">En büyük derinlik (m)</label><input type="number" id="oZmax" placeholder="oto" step="any" min="0">
+          <label title="Boş: hat üzerindeki örnek aralığından">Izgara adımı (m)</label><input type="number" id="oStep" placeholder="oto" step="any" min="0">
+          <label title="Hatların iki yanında doldurulacak bant genişliğinin yarısı. Boş: komşu hat uzaklığının yaklaşık yarısı (bantlar birleşir).">Bant yarı genişliği (m)</label><input type="number" id="oHw" placeholder="oto" step="any" min="0">
+        </div>
+        <div class="hint" id="volInfo"></div>
+      </section>
+
+      <section>
+        <h3>Renk</h3>
+        <div class="grid2">
+          <label>Palet</label>
+          <div class="row"><select id="cCmap"></select><label class="chk sm"><input type="checkbox" id="cRev"> ters</label></div>
+          <label>Renk sayısı</label><input type="number" id="cN" value="17" min="2" max="64" step="1">
+          <label>Ölçek (Ω·m)</label>
+          <div class="row"><input type="number" id="cMin" placeholder="oto" step="any"> – <input type="number" id="cMax" placeholder="oto" step="any"></div>
+        </div>
+      </section>
+
+      <section id="sliceCtl">
+        <h3>Derinlik dilimleri</h3>
+        <div class="seg sm" id="sliceMode">
+          <button data-mode="one" class="on">Tek dilim</button><button data-mode="all">Tümü</button>
+        </div>
+        <div class="row" id="sliceNav">
+          <button id="btnPlay" class="mini-btn" title="Dilimleri oynat / durdur (Boşluk)">▶</button>
+          <input type="range" id="sliceK" min="0" max="0" value="0">
+          <span id="sliceLbl" class="mono"></span>
+        </div>
+        <label class="chk"><input type="checkbox" id="sShowLines" checked> Hat izleri ve elektrotlar</label>
+        <label class="chk"><input type="checkbox" id="sNames" checked> Hat adları</label>
+      </section>
+
+      <section id="d3Ctl" hidden>
+        <h3>3B görünüm</h3>
+        <label class="lbl">İzoyüzey değerleri (Ω·m, virgülle)</label>
+        <div class="row"><input id="isoVals" placeholder="ör. 50, 300" spellcheck="false"><button id="btnIso" class="mini-btn">Uygula</button></div>
+        <div class="row"><label class="lbl">Saydamlık</label><input type="range" id="isoAlpha" min="0.1" max="1" step="0.05" value="0.6"></div>
+        <div class="slice-rows">
+          <label class="chk"><input type="checkbox" id="xOn"> X kesiti</label><input type="range" id="xPos" min="0" max="1" step="0.001" value="0.5">
+          <label class="chk"><input type="checkbox" id="yOn" checked> Y kesiti</label><input type="range" id="yPos" min="0" max="1" step="0.001" value="0.5">
+          <label class="chk"><input type="checkbox" id="zOn" checked> Derinlik</label><input type="range" id="zPos" min="0" max="1" step="0.001" value="0.3">
+        </div>
+        <div class="row"><label class="lbl">Düşey abartma</label><input type="range" id="vex" min="1" max="10" step="0.5" value="2"><span id="vexLbl" class="mono"></span></div>
+        <label class="chk"><input type="checkbox" id="dBox" checked> Çerçeve ve hat izleri</label>
+        <button id="btnResetView" class="wide">Görünümü sıfırla</button>
+        <div class="hint">Sürükle: döndür · Sağ tık / Shift+sürükle: kaydır · Tekerlek: yakınlaştır</div>
+      </section>
+    </aside>
+
+    <section id="view">
+      <div id="msg" class="msg"></div>
+      <canvas id="cv2d"></canvas>
+      <canvas id="cv3d" hidden></canvas>
+      <div id="readout" class="readout mono"></div>
+    </section>
+  </div>
+  <footer id="status"><span id="stState">Hazır</span></footer>
+</div>
+<script src="colormaps.js"></script>
+<script src="map.js"></script>
+</body>
+</html>

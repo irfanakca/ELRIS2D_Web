@@ -1,0 +1,641 @@
+"use strict";
+// ELRIS2D_Web – Harita / 3B: hat konumları (.loc), derinlik dilimleri, izoyüzeyler
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => Array.from(document.querySelectorAll(s));
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem("elris2d." + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { localStorage.setItem("elris2d." + k, JSON.stringify(v)); },
+};
+async function api(url, body) {
+  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const j = await r.json();
+  if (!r.ok) { const e = new Error(j.error || r.statusText); e.data = j; throw e; }
+  return j;
+}
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function status(m) { $("#stState").textContent = m; }
+function msg(m) { $("#msg").textContent = m || ""; }
+function fmt(v, d = 2) { return v == null || !isFinite(v) ? "–" : Math.abs(v) >= 1000 ? v.toFixed(0) : v.toFixed(d); }
+function fmtRho(v) { return v >= 100 ? v.toFixed(0) : v >= 10 ? v.toFixed(1) : v.toPrecision(2); }
+function niceTicks(lo, hi, n = 6) {
+  const span = hi - lo; if (!(span > 0)) return [lo];
+  const s0 = span / n, mag = Math.pow(10, Math.floor(Math.log10(s0)));
+  const st = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= s0) || s0;
+  const out = []; for (let v = Math.ceil(lo / st) * st; v <= hi + 1e-9 * span; v += st) out.push(+v.toFixed(10));
+  return out;
+}
+function b64f32(s) {
+  const bin = atob(s), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return new Float32Array(u.buffer);
+}
+
+// ============================================================ durum
+const G = {
+  lines: [],          // {path, info, on}
+  vol: null,          // sunucudan gelen hacim
+  k: 0, mode: "one", view: "slices", play: null,
+  iso: [],            // {level, tris: Float32Array}
+  cam: { yaw: -0.6, pitch: 0.55, dist: 1, tx: 0, ty: 0, tz: 0 },
+};
+const OPT_IDS = ["gX", "gY", "gAz", "gSp", "gSide", "oLevels", "oZmax", "oStep", "oHw", "cCmap", "cRev", "cN", "cMin", "cMax",
+  "sShowLines", "sNames", "isoVals", "isoAlpha", "xOn", "yOn", "zOn", "vex", "dBox"];
+function saveOpts() { const o = {}; OPT_IDS.forEach((id) => { const e = $("#" + id); o[id] = e.type === "checkbox" ? e.checked : e.value; }); LS.set("geo.opts", o); }
+function loadOpts() { const o = LS.get("geo.opts", {}); OPT_IDS.forEach((id) => { if (id in o) { const e = $("#" + id); if (e.type === "checkbox") e.checked = o[id]; else e.value = o[id]; } }); }
+
+// ============================================================ hatlar
+async function loadLines() {
+  const paths = LS.get("geo.files", []);
+  if (!paths.length) {
+    G.lines = []; renderLines();
+    msg("Hat seçilmedi.\nAna ekranda dosya listesinden hatları seçin (Ctrl+tık / Shift+tık) ve\n“🗺 Harita / 3B” düğmesine basın.");
+    return;
+  }
+  status("Hat bilgileri okunuyor…");
+  const prev = new Map(G.lines.map((l) => [l.path, l.on]));
+  try {
+    const r = await api("/api/geo/lines", { paths });
+    G.lines = r.lines.map((info) => ({ path: info.path, info,
+      on: prev.has(info.path) ? prev.get(info.path) : !info.error }));
+  } catch (e) { status("Hata: " + e.message); return; }
+  renderLines();
+  status("Hazır");
+  if (!G.vol) {
+    const ready = G.lines.filter((l) => l.on && l.info.loc && l.info.result).length;
+    msg(ready ? `${ready} hat hazır. “▶ Hacmi oluştur” ile derinlik dilimlerini ve 3B hacmi üretin.`
+      : "Hacim için her hattın .loc dosyası ve kayıtlı ters çözüm sonucu gerekli.\nEksik .loc dosyalarını soldaki “.loc üret” bölümünden yazabilir,\nters çözümleri ana ekranda “▶ Seçilenleri çöz” ile yapabilirsiniz.");
+  }
+}
+function renderLines() {
+  const el = $("#lineList");
+  el.innerHTML = G.lines.map((l, i) => {
+    const f = l.info;
+    const tags = [];
+    if (f.error) tags.push(`<span class="tag no" title="${f.error}">okunamadı</span>`);
+    else {
+      tags.push(f.loc ? `<span class="tag ok" title="${f.loc.per_electrode ? "elektrot başına konum" : "başlangıç–bitiş"} · ${f.loc_path}">.loc</span>`
+        : `<span class="tag no" title="${f.loc_error || (f.loc_path + " yok")}">.loc yok</span>`);
+      tags.push(f.result ? `<span class="tag ${f.result.stale ? "old" : "ok"}" title="${f.result.stale ? "Veri dosyası sonuçtan sonra değişmiş" : "Kayıtlı ters çözüm"} · ${f.result.saved || ""}">RMS ${fmt(f.result.rms)} %</span>`
+        : '<span class="tag no" title="Ana ekranda ters çözümü yapın">sonuç yok</span>');
+    }
+    const geo = f.loc ? `${fmt(f.loc.length, 1)} m · ${fmt(f.loc.azimuth, 0)}°` : (f.n_el ? `${f.n_el} elektrot · a=${fmt(f.spacing)}` : "");
+    return `<div class="ln ${l.on ? "" : "off"}" data-i="${i}"><input type="checkbox" ${l.on ? "checked" : ""} ${f.error ? "disabled" : ""}>` +
+      `<span class="nm" title="${l.path}">${f.name}</span><span class="mv"><button data-mv="-1" title="Yukarı">↑</button><button data-mv="1" title="Aşağı">↓</button></span>` +
+      `<div class="sub">${tags.join("")}<span>${geo}</span></div></div>`;
+  }).join("");
+  const on = G.lines.filter((l) => l.on);
+  $("#lineCount").textContent = G.lines.length ? `${on.length}/${G.lines.length} işaretli` : "";
+  const noLoc = on.filter((l) => !l.info.loc).length, noRes = on.filter((l) => !l.info.result).length;
+  $("#lineHint").textContent = [noLoc ? `${noLoc} hattın .loc dosyası yok` : "", noRes ? `${noRes} hattın sonucu yok` : ""].filter(Boolean).join(" · ");
+  $("#lineHint").className = "hint" + (noLoc || noRes ? " warn" : "");
+}
+async function genLoc() {
+  const on = G.lines.filter((l) => l.on && !l.info.error);
+  if (!on.length) { status("İşaretli hat yok"); return; }
+  const r = await api("/api/geo/genloc", { paths: on.map((l) => l.path), x: +$("#gX").value, y: +$("#gY").value,
+    azimuth: +$("#gAz").value, line_spacing: +$("#gSp").value, side: $("#gSide").value, overwrite: $("#gOver").checked })
+    .catch((e) => ({ errors: [e.message], written: [], skipped: [] }));
+  const parts = [];
+  if (r.written.length) parts.push(`${r.written.length} .loc yazıldı`);
+  if (r.skipped.length) parts.push(`${r.skipped.length} dosya zaten vardı, atlandı (üzerine yazmak için kutuyu işaretleyin)`);
+  if (r.errors.length) parts.push("hata: " + r.errors.join("; "));
+  status(parts.join(" · ") || "Değişiklik yok");
+  await loadLines();
+}
+
+// ============================================================ hacim
+async function build() {
+  const paths = G.lines.filter((l) => l.on && !l.info.error).map((l) => l.path);
+  if (!paths.length) { status("İşaretli hat yok"); return; }
+  saveOpts();
+  status("Hacim oluşturuluyor…"); $("#btnBuild").disabled = true;
+  const num = (id) => { const v = $("#" + id).value; return v === "" ? null : +v; };
+  try {
+    const v = await api("/api/geo/volume", { paths, n_levels: num("oLevels"), zmax: num("oZmax"), step: num("oStep"), halfwidth: num("oHw") });
+    v.arr = b64f32(v.data); delete v.data;
+    G.vol = v; G.iso = []; G.k = Math.min(G.k, v.nz - 1);
+    $("#sliceK").max = v.nz - 1; $("#sliceK").value = G.k;
+    $("#btnPng").disabled = false; $("#btnCsv").disabled = false;
+    const W = (v.nx - 1) * v.step, H = (v.ny - 1) * v.step;
+    $("#volInfo").textContent = `${v.lines.length} hat · ızgara ${v.nx}×${v.ny}×${v.nz} (adım ${fmt(v.step)} m) · ` +
+      `${fmt(W, 1)}×${fmt(H, 1)} m · derinlik ${fmt(v.depths[0])}–${fmt(v.depths[v.nz - 1])} m · bant ±${fmt(v.halfwidth)} m`;
+    if (!$("#isoVals").value.trim()) {
+      const lo = Math.pow(10, v.range[0] + 0.15 * (v.range[1] - v.range[0])), hi = Math.pow(10, v.range[1] - 0.15 * (v.range[1] - v.range[0]));
+      $("#isoVals").value = `${fmtRho(lo)}, ${fmtRho(hi)}`;
+    }
+    msg("");
+    status("Hazır" + (v.skipped.length ? ` · atlanan: ${v.skipped.join("; ")}` : ""));
+    resetView(false);
+    gl3.slicesDirty = true; gl3.geomDirty = true;
+    await loadIso();
+    draw();
+  } catch (e) {
+    status("Hata: " + e.message + (e.data && e.data.skipped && e.data.skipped.length ? " · " + e.data.skipped.join("; ") : ""));
+  } finally { $("#btnBuild").disabled = false; }
+}
+async function loadIso() {
+  if (!G.vol) return;
+  const levels = $("#isoVals").value.split(/[,;\s]+/).map(Number).filter((x) => x > 0);
+  saveOpts();
+  if (!levels.length) { G.iso = []; gl3.geomDirty = true; draw(); return; }
+  status("İzoyüzeyler hesaplanıyor…");
+  try {
+    const r = await api("/api/geo/iso", { id: G.vol.id, levels });
+    G.iso = r.surfaces.map((s) => ({ level: s.level, n: s.n, tris: b64f32(s.tris) }));
+    status("Hazır · " + G.iso.map((s) => `${fmtRho(s.level)} Ω·m: ${s.n} üçgen`).join(" · "));
+  } catch (e) { status("Hata: " + e.message); }
+  gl3.geomDirty = true; draw();
+}
+
+// ============================================================ renk ölçeği
+function scale() {
+  const v = G.vol; const ncol = Math.max(2, +$("#cN").value || 17);
+  let lo = v.range[0], hi = v.range[1];
+  const a = +$("#cMin").value, b = +$("#cMax").value;
+  if ($("#cMin").value !== "" && a > 0) lo = Math.log10(a);
+  if ($("#cMax").value !== "" && b > 0) hi = Math.log10(b);
+  if (!(hi > lo)) hi = lo + 0.1;
+  return { lo, hi, ncol, lut: makeLUT($("#cCmap").value, ncol, $("#cRev").checked) };
+}
+function colorOf(sc, l10) {
+  const t = (l10 - sc.lo) / (sc.hi - sc.lo);
+  return sc.lut[Math.max(0, Math.min(sc.ncol - 1, Math.floor(t * sc.ncol)))];
+}
+const at = (k, j, i) => G.vol.arr[(k * G.vol.ny + j) * G.vol.nx + i];
+
+// ============================================================ derinlik dilimleri (2B)
+function setupCanvas(cv) {
+  const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(10, Math.round(r.width * dpr)); cv.height = Math.max(10, Math.round(r.height * dpr));
+  const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, W: r.width, H: r.height };
+}
+function sliceImage(k, sc) {
+  const v = G.vol, c = document.createElement("canvas");
+  c.width = v.nx; c.height = v.ny;
+  const cx = c.getContext("2d"), im = cx.createImageData(v.nx, v.ny);
+  for (let j = 0; j < v.ny; j++) for (let i = 0; i < v.nx; i++) {
+    const val = at(k, j, i), o = ((v.ny - 1 - j) * v.nx + i) * 4;   // kuzey yukarı
+    if (!isFinite(val)) { im.data[o + 3] = 0; continue; }
+    const c3 = colorOf(sc, val); im.data[o] = c3[0]; im.data[o + 1] = c3[1]; im.data[o + 2] = c3[2]; im.data[o + 3] = 255;
+  }
+  cx.putImageData(im, 0, 0);
+  return c;
+}
+// bir paneli çiz: (px,py,pw,ph) piksel alanı; eşit ölçek
+function drawPanel(ctx, k, sc, px, py, pw, ph, opts) {
+  const v = G.vol, Wm = (v.nx - 1) * v.step || 1, Hm = (v.ny - 1) * v.step || 1;
+  const s = Math.min(pw / Wm, ph / Hm), w = Wm * s, h = Hm * s;
+  const x0 = px + (pw - w) / 2, y0 = py + (ph - h) / 2;
+  const X = (x) => x0 + x * s, Y = (y) => y0 + h - y * s;
+  ctx.save();
+  ctx.fillStyle = css("--bg3"); ctx.globalAlpha = 0.35; ctx.fillRect(x0, y0, w, h); ctx.globalAlpha = 1;
+  ctx.imageSmoothingEnabled = true;
+  // yarım hücre taşma: hücre merkezleri ızgara düğümlerinde
+  ctx.drawImage(sliceImage(k, sc), X(-v.step / 2), Y(Hm + v.step / 2), (Wm + v.step) * s, (Hm + v.step) * s);
+  if (opts.lines) {
+    ctx.strokeStyle = css("--elec"); ctx.fillStyle = css("--elec"); ctx.lineWidth = 1;
+    for (const t of v.traces) {
+      ctx.beginPath(); t.xy.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])))); ctx.stroke();
+      if (opts.dots) for (const p of t.xy) { ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), 1.4, 0, 7); ctx.fill(); }
+      if (opts.names) {
+        const p = t.xy[0]; ctx.font = "10px Segoe UI, sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+        ctx.fillStyle = css("--fg"); ctx.fillText(t.name, X(p[0]) - 4, Y(p[1])); ctx.fillStyle = css("--elec");
+      }
+    }
+  }
+  ctx.strokeStyle = css("--line2"); ctx.strokeRect(x0, y0, w, h);
+  ctx.restore();
+  return { x0, y0, w, h, s, X, Y };
+}
+function drawColorbar(ctx, sc, x, y, h) {
+  const n = sc.ncol, bh = h / n;
+  for (let i = 0; i < n; i++) { const c = sc.lut[i]; ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(x, y + h - (i + 1) * bh, 16, bh + 0.5); }
+  ctx.strokeStyle = css("--line2"); ctx.strokeRect(x, y, 16, h);
+  ctx.fillStyle = css("--fg2"); ctx.font = "11px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
+  const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(h / 22))));
+  for (let i = 0; i <= n; i += step) { const l = sc.lo + (sc.hi - sc.lo) * i / n; ctx.fillText(fmtRho(Math.pow(10, l)), x + 21, y + h - i * bh); }
+  ctx.save(); ctx.translate(x + 64, y + h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("Özdirenç (Ω·m)", 0, 0); ctx.restore();
+}
+function axesFor(ctx, P) {
+  const v = G.vol, o = v.origin, Wm = P.w / P.s, Hm = P.h / P.s;
+  ctx.fillStyle = css("--fg2"); ctx.strokeStyle = css("--fg3"); ctx.font = "11px Segoe UI, sans-serif";
+  const big = Math.abs(o[0]) >= 1000 || Math.abs(o[1]) >= 1000;
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const t of niceTicks(o[0], o[0] + Wm, Math.max(2, Math.floor(P.w / 90)))) {
+    const x = P.X(t - o[0]); ctx.beginPath(); ctx.moveTo(x, P.y0 + P.h); ctx.lineTo(x, P.y0 + P.h + 4); ctx.stroke();
+    ctx.fillText(big ? t.toFixed(0) : fmt(t, 1), x, P.y0 + P.h + 6);
+  }
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (const t of niceTicks(o[1], o[1] + Hm, Math.max(2, Math.floor(P.h / 50)))) {
+    const y = P.Y(t - o[1]); ctx.beginPath(); ctx.moveTo(P.x0 - 4, y); ctx.lineTo(P.x0, y); ctx.stroke();
+    ctx.fillText(big ? t.toFixed(0) : fmt(t, 1), P.x0 - 6, y);
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "bottom";
+  ctx.fillText(big ? "Doğu (m)" : "x (m)", P.x0 + P.w / 2, P.y0 + P.h + 34);
+  ctx.save(); ctx.translate(P.x0 - (big ? 62 : 44), P.y0 + P.h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(big ? "Kuzey (m)" : "y (m)", 0, 0); ctx.restore();
+  // kuzey oku
+  const ax = P.x0 + P.w - 14, ay = P.y0 + 10;
+  ctx.fillStyle = css("--fg"); ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax - 5, ay + 12); ctx.lineTo(ax + 5, ay + 12); ctx.closePath(); ctx.fill();
+  ctx.textBaseline = "top"; ctx.fillText("K", ax, ay + 13);
+}
+let lastPanel = null;
+function drawSlices() {
+  const cv = $("#cv2d"), { ctx, W, H } = setupCanvas(cv);
+  ctx.fillStyle = css("--plotbg"); ctx.fillRect(0, 0, W, H);
+  lastPanel = null;
+  if (!G.vol) return;
+  const sc = scale(), v = G.vol;
+  const opts = { lines: $("#sShowLines").checked, names: $("#sNames").checked, dots: true };
+  if (G.mode === "one") {
+    const big = Math.abs(v.origin[0]) >= 1000 || Math.abs(v.origin[1]) >= 1000;
+    const P = drawPanel(ctx, G.k, sc, big ? 84 : 66, 34, W - (big ? 84 : 66) - 110, H - 34 - 50, opts);
+    axesFor(ctx, P); lastPanel = P;
+    ctx.fillStyle = css("--fg"); ctx.font = "600 13px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+    ctx.fillText(`Derinlik ${fmt(v.depths[G.k])} m`, P.x0, 10);
+    drawColorbar(ctx, sc, W - 96, P.y0, P.h);
+  } else {
+    const n = v.nz, Wm = (v.nx - 1) * v.step || 1, Hm = (v.ny - 1) * v.step || 1;
+    const aw = W - 110, ah = H - 16;
+    let best = null;
+    for (let c = 1; c <= n; c++) {         // panel boyutunu en büyük yapan sütun sayısı
+      const r = Math.ceil(n / c), pw = aw / c, ph = ah / r - 16, s = Math.min(pw / Wm, (ph) / Hm);
+      if (!best || s > best.s) best = { c, r, pw, ph, s };
+    }
+    for (let k = 0; k < n; k++) {
+      const c = k % best.c, r = Math.floor(k / best.c);
+      const px = 8 + c * best.pw, py = 8 + r * (best.ph + 16);
+      const P = drawPanel(ctx, k, sc, px + 2, py + 14, best.pw - 4, best.ph - 2, { lines: opts.lines, names: false, dots: false });
+      ctx.fillStyle = k === G.k ? css("--acc") : css("--fg2"); ctx.font = "11px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+      ctx.fillText(`${fmt(v.depths[k])} m`, P.x0, P.y0 - 2);
+    }
+    drawColorbar(ctx, sc, W - 96, 20, Math.min(H - 40, 360));
+  }
+}
+function readout(e) {
+  const ro = $("#readout");
+  if (!G.vol || G.view !== "slices" || G.mode !== "one" || !lastPanel) { ro.textContent = ""; return; }
+  const r = $("#cv2d").getBoundingClientRect(), P = lastPanel, v = G.vol;
+  const x = (e.clientX - r.left - P.x0) / P.s, y = (P.y0 + P.h - (e.clientY - r.top)) / P.s;
+  const i = Math.round(x / v.step), j = Math.round(y / v.step);
+  if (i < 0 || j < 0 || i >= v.nx || j >= v.ny) { ro.textContent = ""; return; }
+  const val = at(G.k, j, i);
+  ro.textContent = `x ${fmt(v.origin[0] + x, 2)}  y ${fmt(v.origin[1] + y, 2)}  z ${fmt(v.depths[G.k])} m  ` +
+    (isFinite(val) ? `ρ ${fmtRho(Math.pow(10, val))} Ω·m` : "veri yok");
+}
+
+// ============================================================ 3B (WebGL)
+const gl3 = { gl: null, progs: {}, bufs: {}, tex: {}, geomDirty: true, slicesDirty: true };
+function m4mul(a, b) {
+  const o = new Float32Array(16);
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) {
+    let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + j] * b[i * 4 + k]; o[i * 4 + j] = s;
+  }
+  return o;
+}
+function m4persp(fov, asp, n, f) {
+  const t = 1 / Math.tan(fov / 2), o = new Float32Array(16);
+  o[0] = t / asp; o[5] = t; o[10] = (f + n) / (n - f); o[11] = -1; o[14] = 2 * f * n / (n - f); return o;
+}
+function m4look(e, c, u) {
+  const z = norm3([e[0] - c[0], e[1] - c[1], e[2] - c[2]]), x = norm3(cross3(u, z)), y = cross3(z, x);
+  return new Float32Array([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0,
+    -dot3(x, e), -dot3(y, e), -dot3(z, e), 1]);
+}
+const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross3 = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const norm3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+function initGL() {
+  const cv = $("#cv3d");
+  const gl = cv.getContext("webgl", { antialias: true, preserveDrawingBuffer: true, premultipliedAlpha: false });
+  if (!gl) { msg("Bu tarayıcıda WebGL yok; 3B görünüm kullanılamıyor."); return null; }
+  const mk = (vs, fs) => {
+    const p = gl.createProgram();
+    for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+      const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      gl.attachShader(p, s);
+    }
+    gl.linkProgram(p); return p;
+  };
+  gl3.progs.mesh = mk(
+    "attribute vec3 p; attribute vec3 n; uniform mat4 M; varying vec3 vn; void main(){ vn=n; gl_Position=M*vec4(p,1.0); }",
+    "precision mediump float; varying vec3 vn; uniform vec3 c; uniform float a; uniform vec3 L;" +
+    "void main(){ float d=abs(dot(normalize(vn),L)); gl_FragColor=vec4(c*(0.35+0.65*d),a); }");
+  gl3.progs.tex = mk(
+    "attribute vec3 p; attribute vec2 uv; uniform mat4 M; varying vec2 t; void main(){ t=uv; gl_Position=M*vec4(p,1.0); }",
+    "precision mediump float; varying vec2 t; uniform sampler2D s; void main(){ vec4 c=texture2D(s,t); if(c.a<0.5) discard; gl_FragColor=vec4(c.rgb,1.0); }");
+  gl3.progs.line = mk(
+    "attribute vec3 p; uniform mat4 M; void main(){ gl_Position=M*vec4(p,1.0); }",
+    "precision mediump float; uniform vec4 c; void main(){ gl_FragColor=c; }");
+  gl3.gl = gl;
+  return gl;
+}
+// veri (x, y, derinlik) -> dünya (x, -abartma·derinlik, -y), merkezlenmiş
+function worldFn() {
+  const v = G.vol, vex = +$("#vex").value || 1;
+  const cx = (v.nx - 1) * v.step / 2, cy = (v.ny - 1) * v.step / 2, cz = v.depths[v.nz - 1] / 2;
+  return (x, y, d) => [x - cx, -(d - cz) * vex, -(y - cy)];
+}
+function rgbF(c) { return [c[0] / 255, c[1] / 255, c[2] / 255]; }
+function buildGeom() {
+  const gl = gl3.gl, v = G.vol, w = worldFn();
+  for (const b of Object.values(gl3.bufs)) if (b && b.buf) { gl.deleteBuffer(b.buf); if (b.nbuf) gl.deleteBuffer(b.nbuf); }
+  gl3.bufs = {};
+  const Wm = (v.nx - 1) * v.step, Hm = (v.ny - 1) * v.step, D = v.depths[v.nz - 1];
+  // çerçeve
+  const C = [[0, 0, 0], [Wm, 0, 0], [Wm, Hm, 0], [0, Hm, 0], [0, 0, D], [Wm, 0, D], [Wm, Hm, D], [0, Hm, D]];
+  const E = [[0, 1], [1, 2], [2, 3], [3, 0], [4, 5], [5, 6], [6, 7], [7, 4], [0, 4], [1, 5], [2, 6], [3, 7]];
+  const box = []; E.forEach(([a, b]) => box.push(...w(...C[a]), ...w(...C[b])));
+  gl3.bufs.box = { buf: arrBuf(new Float32Array(box)), n: box.length / 3 };
+  const tr = [];
+  for (const t of v.traces) for (let i = 0; i < t.xy.length - 1; i++) tr.push(...w(t.xy[i][0], t.xy[i][1], 0), ...w(t.xy[i + 1][0], t.xy[i + 1][1], 0));
+  gl3.bufs.tr = { buf: arrBuf(new Float32Array(tr)), n: tr.length / 3 };
+  // izoyüzeyler: dünya koordinatları + yüz normalleri
+  gl3.bufs.iso = G.iso.map((s) => {
+    const T = s.tris, n = T.length / 3, P = new Float32Array(n * 3), N = new Float32Array(n * 3);
+    for (let q = 0; q < n; q++) { const p = w(T[q * 3], T[q * 3 + 1], T[q * 3 + 2]); P[q * 3] = p[0]; P[q * 3 + 1] = p[1]; P[q * 3 + 2] = p[2]; }
+    for (let q = 0; q < n; q += 3) {
+      const a = [P[q * 3], P[q * 3 + 1], P[q * 3 + 2]], b = [P[q * 3 + 3], P[q * 3 + 4], P[q * 3 + 5]], c = [P[q * 3 + 6], P[q * 3 + 7], P[q * 3 + 8]];
+      const nn = norm3(cross3([b[0] - a[0], b[1] - a[1], b[2] - a[2]], [c[0] - a[0], c[1] - a[1], c[2] - a[2]]));
+      for (let r = 0; r < 3; r++) N.set(nn, (q + r) * 3);
+    }
+    return { buf: arrBuf(P), nbuf: arrBuf(N), n, level: s.level };
+  });
+  gl3.geomDirty = false; gl3.slicesDirty = true;
+}
+function arrBuf(a) { const gl = gl3.gl, b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); return b; }
+function texFrom(w, h, px) {
+  const gl = gl3.gl, t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+// eksen kesiti: dokusu ve dörtgeni
+function buildSlices() {
+  const gl = gl3.gl, v = G.vol, w = worldFn(), sc = scale();
+  for (const s of Object.values(gl3.tex)) { if (s) { gl.deleteTexture(s.tex); gl.deleteBuffer(s.buf); } }
+  gl3.tex = {};
+  const Wm = (v.nx - 1) * v.step, Hm = (v.ny - 1) * v.step, D = v.depths[v.nz - 1], d0 = v.depths[0];
+  const px = (n1, n2, get) => {
+    const a = new Uint8Array(n1 * n2 * 4);
+    for (let b = 0; b < n2; b++) for (let c = 0; c < n1; c++) {
+      const val = get(c, b), o = (b * n1 + c) * 4;
+      if (isFinite(val)) { const col = colorOf(sc, val); a[o] = col[0]; a[o + 1] = col[1]; a[o + 2] = col[2]; a[o + 3] = 255; }
+    }
+    return a;
+  };
+  const quad = (p00, p10, p11, p01) => {   // (u,v) = (0,0) (1,0) (1,1) (0,1)
+    const d = [...p00, 0, 0, ...p10, 1, 0, ...p11, 1, 1, ...p00, 0, 0, ...p11, 1, 1, ...p01, 0, 1];
+    return arrBuf(new Float32Array(d));
+  };
+  // derinlik dilimleri tam derinlikte değil, ilk seviyeden itibaren
+  if ($("#zOn").checked) {
+    const k = Math.round(+$("#zPos").value * (v.nz - 1)), d = v.depths[k];
+    gl3.tex.z = { tex: texFrom(v.nx, v.ny, px(v.nx, v.ny, (i, j) => at(k, j, i))),
+      buf: quad(w(0, 0, d), w(Wm, 0, d), w(Wm, Hm, d), w(0, Hm, d)) };
+  }
+  if ($("#yOn").checked) {
+    const j = Math.round(+$("#yPos").value * (v.ny - 1)), y = j * v.step;
+    gl3.tex.y = { tex: texFrom(v.nx, v.nz, px(v.nx, v.nz, (i, k) => at(k, j, i))),
+      buf: quad(w(0, y, d0), w(Wm, y, d0), w(Wm, y, D), w(0, y, D)) };
+  }
+  if ($("#xOn").checked) {
+    const i = Math.round(+$("#xPos").value * (v.nx - 1)), x = i * v.step;
+    gl3.tex.x = { tex: texFrom(v.ny, v.nz, px(v.ny, v.nz, (j, k) => at(k, j, i))),
+      buf: quad(w(x, 0, d0), w(x, Hm, d0), w(x, Hm, D), w(x, 0, D)) };
+  }
+  gl3.slicesDirty = false;
+}
+function resetView(redraw = true) {
+  if (!G.vol) return;
+  const v = G.vol, vex = +$("#vex").value || 1;
+  const diag = Math.hypot((v.nx - 1) * v.step, (v.ny - 1) * v.step, v.depths[v.nz - 1] * vex);
+  Object.assign(G.cam, { yaw: -0.6, pitch: 0.55, dist: 1.7 * diag, tx: 0, ty: 0, tz: 0 });
+  if (redraw) draw();
+}
+function camMatrix(W, H) {
+  const c = G.cam, e = [c.tx + c.dist * Math.cos(c.pitch) * Math.sin(c.yaw), c.ty + c.dist * Math.sin(c.pitch),
+    c.tz + c.dist * Math.cos(c.pitch) * Math.cos(c.yaw)];
+  const V = m4look(e, [c.tx, c.ty, c.tz], [0, 1, 0]);
+  const P = m4persp(0.7, W / H, c.dist / 100, c.dist * 10);
+  return { M: m4mul(P, V), eye: e, V, P };
+}
+function draw3d() {
+  const cv = $("#cv3d");
+  if (!gl3.gl && !initGL()) return;
+  const gl = gl3.gl, r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
+  cv.width = Math.max(10, Math.round(r.width * dpr)); cv.height = Math.max(10, Math.round(r.height * dpr));
+  gl.viewport(0, 0, cv.width, cv.height);
+  const bg = css("--plotbg").match(/[0-9a-f]{2}/gi) || ["15", "18", "1d"];
+  gl.clearColor(parseInt(bg[0], 16) / 255, parseInt(bg[1], 16) / 255, parseInt(bg[2], 16) / 255, 1);
+  gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const ov = setupCanvas($("#cv2d")); ov.ctx.clearRect(0, 0, ov.W, ov.H);
+  if (!G.vol) return;
+  if (gl3.geomDirty) buildGeom();
+  if (gl3.slicesDirty) buildSlices();
+  const { M, eye } = camMatrix(r.width, r.height);
+  gl.enable(gl.DEPTH_TEST);
+  // çizgiler
+  const pl = gl3.progs.line; gl.useProgram(pl);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pl, "M"), false, M);
+  const lp = gl.getAttribLocation(pl, "p");
+  const lines = (b, col) => {
+    if (!b || !b.n) return;
+    gl.bindBuffer(gl.ARRAY_BUFFER, b.buf); gl.enableVertexAttribArray(lp); gl.vertexAttribPointer(lp, 3, gl.FLOAT, false, 0, 0);
+    gl.uniform4fv(gl.getUniformLocation(pl, "c"), col); gl.drawArrays(gl.LINES, 0, b.n);
+  };
+  if ($("#dBox").checked) {
+    const fg = css("--fg3").match(/[0-9a-f]{2}/gi) || ["80", "80", "80"];
+    lines(gl3.bufs.box, [parseInt(fg[0], 16) / 255, parseInt(fg[1], 16) / 255, parseInt(fg[2], 16) / 255, 1]);
+    const el = css("--elec").match(/[0-9a-f]{2}/gi) || ["e8", "e8", "e8"];
+    lines(gl3.bufs.tr, [parseInt(el[0], 16) / 255, parseInt(el[1], 16) / 255, parseInt(el[2], 16) / 255, 1]);
+  }
+  // kesitler
+  const pt = gl3.progs.tex; gl.useProgram(pt);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pt, "M"), false, M);
+  const tp = gl.getAttribLocation(pt, "p"), tuv = gl.getAttribLocation(pt, "uv");
+  for (const s of Object.values(gl3.tex)) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.buf);
+    gl.enableVertexAttribArray(tp); gl.vertexAttribPointer(tp, 3, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(tuv); gl.vertexAttribPointer(tuv, 2, gl.FLOAT, false, 20, 12);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.uniform1i(gl.getUniformLocation(pt, "s"), 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 6);
+  }
+  gl.disableVertexAttribArray(tuv);
+  // izoyüzeyler (saydam)
+  const pm = gl3.progs.mesh; gl.useProgram(pm);
+  gl.uniformMatrix4fv(gl.getUniformLocation(pm, "M"), false, M);
+  const L = norm3([eye[0] * 0.6 + 0.3 * G.cam.dist, eye[1] + 0.5 * G.cam.dist, eye[2]]);
+  gl.uniform3fv(gl.getUniformLocation(pm, "L"), L);
+  const alpha = +$("#isoAlpha").value;
+  gl.uniform1f(gl.getUniformLocation(pm, "a"), alpha);
+  const mp = gl.getAttribLocation(pm, "p"), mn = gl.getAttribLocation(pm, "n");
+  if (alpha < 1) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+  const sc = scale();
+  for (const s of gl3.bufs.iso || []) {
+    gl.uniform3fv(gl.getUniformLocation(pm, "c"), rgbF(colorOf(sc, Math.log10(s.level))));
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.buf); gl.enableVertexAttribArray(mp); gl.vertexAttribPointer(mp, 3, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, s.nbuf); gl.enableVertexAttribArray(mn); gl.vertexAttribPointer(mn, 3, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, s.n);
+  }
+  gl.disableVertexAttribArray(mn);
+  gl.depthMask(true); gl.disable(gl.BLEND);
+  overlay3d(ov, M, r.width, r.height, sc);
+}
+// 3B üzerine yazılar: köşe koordinatları, derinlik, kuzey, renk çubuğu, izoyüzey açıklaması
+function overlay3d(ov, M, W, H, sc) {
+  const v = G.vol, w = worldFn(), ctx = ov.ctx, o = v.origin;
+  const proj = (p) => {
+    const x = M[0] * p[0] + M[4] * p[1] + M[8] * p[2] + M[12], y = M[1] * p[0] + M[5] * p[1] + M[9] * p[2] + M[13];
+    const q = M[3] * p[0] + M[7] * p[1] + M[11] * p[2] + M[15];
+    return q > 0 ? [(x / q * 0.5 + 0.5) * W, (1 - (y / q * 0.5 + 0.5)) * H] : null;
+  };
+  const Wm = (v.nx - 1) * v.step, Hm = (v.ny - 1) * v.step, D = v.depths[v.nz - 1];
+  const big = Math.abs(o[0]) >= 1000 || Math.abs(o[1]) >= 1000, f = (t) => (big ? t.toFixed(0) : fmt(t, 1));
+  ctx.font = "11px Segoe UI, sans-serif"; ctx.fillStyle = css("--fg2"); ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  const label = (p, t) => { const s = proj(w(...p)); if (s) ctx.fillText(t, s[0], s[1]); };
+  if ($("#dBox").checked) {
+    label([0, -0.06 * Hm, 0], `${big ? "D" : "x"} ${f(o[0])}`); label([Wm, -0.06 * Hm, 0], f(o[0] + Wm));
+    label([-0.06 * Wm, Hm, 0], `${big ? "K" : "y"} ${f(o[1] + Hm)}`);
+    label([-0.04 * Wm, 0, 0], "0 m"); label([-0.04 * Wm, 0, D], `${fmt(D)} m`);
+    const a = proj(w(Wm * 0.5, Hm * 1.02, 0)), b = proj(w(Wm * 0.5, Hm * 1.12, 0));
+    if (a && b) {
+      ctx.strokeStyle = css("--fg"); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+      ctx.fillStyle = css("--fg"); ctx.fillText("K", b[0] + (b[0] - a[0]) * 0.4, b[1] + (b[1] - a[1]) * 0.4);
+    }
+  }
+  drawColorbar(ctx, sc, W - 96, 20, Math.min(H - 80, 300));
+  ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.font = "12px Segoe UI, sans-serif";
+  let y = 12;
+  for (const s of G.iso) {
+    const c = colorOf(sc, Math.log10(s.level)); ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(12, y + 2, 12, 10);
+    ctx.fillStyle = css("--fg2"); ctx.fillText(`${fmtRho(s.level)} Ω·m izoyüzeyi`, 30, y); y += 17;
+  }
+  ctx.fillText(`Düşey abartma ×${$("#vex").value}`, 12, y + 2);
+}
+function bind3d() {
+  const cv = $("#cv3d"); let drag = null;
+  cv.addEventListener("contextmenu", (e) => e.preventDefault());
+  cv.addEventListener("mousedown", (e) => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; cv.classList.add("drag"); });
+  window.addEventListener("mouseup", () => { drag = null; cv.classList.remove("drag"); });
+  window.addEventListener("mousemove", (e) => {
+    if (!drag) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+    const c = G.cam;
+    if (drag.pan) {
+      const s = c.dist * 0.0015, cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
+      c.tx -= dx * s * cy; c.tz += dx * s * sy; c.ty += dy * s;
+    } else {
+      c.yaw -= dx * 0.008; c.pitch = Math.max(-1.45, Math.min(1.45, c.pitch + dy * 0.008));
+    }
+    requestDraw();
+  });
+  cv.addEventListener("wheel", (e) => { e.preventDefault(); G.cam.dist *= Math.exp(e.deltaY * 0.0012); requestDraw(); }, { passive: false });
+}
+let rq = 0;
+function requestDraw() { if (!rq) rq = requestAnimationFrame(() => { rq = 0; draw(); }); }
+
+// ============================================================ genel
+function draw() {
+  $("#sliceLbl").textContent = G.vol ? `${fmt(G.vol.depths[G.k])} m (${G.k + 1}/${G.vol.nz})` : "";
+  $("#vexLbl").textContent = "×" + $("#vex").value;
+  if (G.view === "slices") drawSlices(); else draw3d();
+}
+function setView(v) {
+  G.view = v;
+  $$("#viewTabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === v));
+  $("#cv3d").hidden = v !== "d3";
+  $("#cv2d").style.pointerEvents = v === "d3" ? "none" : "";
+  $("#sliceCtl").hidden = v !== "slices"; $("#d3Ctl").hidden = v !== "d3";
+  $("#readout").textContent = "";
+  LS.set("geo.view", v);
+  draw();
+}
+function togglePlay() {
+  if (G.play) { clearInterval(G.play); G.play = null; $("#btnPlay").textContent = "▶"; return; }
+  if (!G.vol) return;
+  $("#btnPlay").textContent = "■";
+  G.play = setInterval(() => { G.k = (G.k + 1) % G.vol.nz; $("#sliceK").value = G.k; draw(); }, 600);
+}
+function exportPng() {
+  let cv;
+  if (G.view === "d3") {
+    const a = $("#cv3d"), b = $("#cv2d");
+    cv = document.createElement("canvas"); cv.width = a.width; cv.height = a.height;
+    const c = cv.getContext("2d"); c.drawImage(a, 0, 0); c.drawImage(b, 0, 0, a.width, a.height);
+  } else cv = $("#cv2d");
+  const link = document.createElement("a");
+  link.download = G.view === "d3" ? "elris2d_3b.png" : (G.mode === "one" ? `elris2d_derinlik_${fmt(G.vol.depths[G.k])}m.png` : "elris2d_derinlik_dilimleri.png");
+  link.href = cv.toDataURL("image/png"); link.click();
+}
+function bind() {
+  $("#lineList").addEventListener("change", (e) => {
+    const r = e.target.closest(".ln"); if (!r || e.target.type !== "checkbox") return;
+    G.lines[+r.dataset.i].on = e.target.checked; renderLines();
+  });
+  $("#lineList").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-mv]"); if (!b) return;
+    const i = +b.closest(".ln").dataset.i, j = i + +b.dataset.mv;
+    if (j < 0 || j >= G.lines.length) return;
+    [G.lines[i], G.lines[j]] = [G.lines[j], G.lines[i]];
+    LS.set("geo.files", G.lines.map((l) => l.path));
+    renderLines();
+  });
+  $("#btnReload").onclick = loadLines;
+  $("#btnGen").onclick = () => { saveOpts(); genLoc(); };
+  $("#btnBuild").onclick = build;
+  $("#btnIso").onclick = loadIso;
+  $("#isoVals").addEventListener("keydown", (e) => { if (e.key === "Enter") loadIso(); });
+  $$("#viewTabs button").forEach((b) => (b.onclick = () => setView(b.dataset.view)));
+  $$("#sliceMode button").forEach((b) => (b.onclick = () => {
+    G.mode = b.dataset.mode; $$("#sliceMode button").forEach((x) => x.classList.toggle("on", x === b)); draw();
+  }));
+  $("#sliceK").addEventListener("input", (e) => { G.k = +e.target.value; draw(); });
+  $("#btnPlay").onclick = togglePlay;
+  ["cCmap", "cRev", "cN", "cMin", "cMax"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));
+  ["sShowLines", "sNames", "dBox", "isoAlpha"].forEach((id) => $("#" + id).addEventListener(id === "isoAlpha" ? "input" : "change", () => { saveOpts(); draw(); }));
+  ["xOn", "yOn", "zOn"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));
+  ["xPos", "yPos", "zPos"].forEach((id) => $("#" + id).addEventListener("input", () => { gl3.slicesDirty = true; requestDraw(); }));
+  $("#vex").addEventListener("input", () => { saveOpts(); gl3.geomDirty = true; requestDraw(); });
+  $("#btnResetView").onclick = () => resetView(true);
+  $("#btnPng").onclick = exportPng;
+  $("#btnCsv").onclick = () => { if (G.vol) location.href = `/api/geo/export/${G.vol.id}`; };
+  $("#btnTheme").onclick = () => {
+    const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    document.documentElement.dataset.theme = t; LS.set("theme", t); gl3.slicesDirty = true; draw();
+  };
+  $("#cv2d").addEventListener("mousemove", readout);
+  $("#cv2d").addEventListener("mouseleave", () => ($("#readout").textContent = ""));
+  document.addEventListener("keydown", (e) => {
+    if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) && document.activeElement.type !== "range" && document.activeElement.type !== "checkbox") return;
+    if (G.view === "slices" && G.vol) {
+      if (e.key === " ") { togglePlay(); e.preventDefault(); }
+      else if (e.key === "ArrowRight" || e.key === "ArrowDown") { G.k = Math.min(G.vol.nz - 1, G.k + 1); $("#sliceK").value = G.k; draw(); e.preventDefault(); }
+      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") { G.k = Math.max(0, G.k - 1); $("#sliceK").value = G.k; draw(); e.preventDefault(); }
+    }
+  });
+  new ResizeObserver(() => requestDraw()).observe($("#view"));
+  // ana sayfada seçim değişirse (başka sekmede) listeyi tazele
+  window.addEventListener("storage", (e) => { if (e.key === "elris2d.geo.files") loadLines(); });
+  bind3d();
+}
+
+(async function main() {
+  document.documentElement.dataset.theme = LS.get("theme", "dark");
+  $("#cCmap").innerHTML = Object.keys(COLORMAPS).map((k) => `<option value="${k}">${k}</option>`).join("");
+  const view = LS.get("view", {});                     // ana sayfanın palet seçimi varsayılan olsun
+  if (view.cmap && COLORMAPS[view.cmap]) $("#cCmap").value = view.cmap;
+  if (view.cmapRev) $("#cRev").checked = true;
+  if (view.ncolors) $("#cN").value = view.ncolors;
+  loadOpts();
+  bind();
+  setView(LS.get("geo.view", "slices"));
+  await loadLines();
+})();

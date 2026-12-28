@@ -25,7 +25,7 @@ const PRESETS = {
     constraint: "perturbation", data_norm: "L2", model_norm: "L2", jacobian: "quasi", conv_rel: 5 },
 };
 const GRID_DEFAULTS = { first_layer_factor: 0.5, layer_factor: 1.1, depth_factor: 1.0, nodes_per_spacing: 4, half_width: false,
-  rho_min: "", rho_max: "", l1_cutoff: 0.05, l1_cutoff_model: 0.02, max_block_ratio: 10, trapezoid: false, cell_kind: "rect" };
+  rho_min: "", rho_max: "", l1_cutoff: 0.05, l1_cutoff_model: 0.02, max_block_ratio: 10, trapezoid: false, cell_kind: "rect", density: 1 };
 
 const S = {
   dir: null, entries: [], cur: -1, loadedPath: null,
@@ -334,6 +334,7 @@ async function loadFile(path) {
   try { d = await api("/api/load", { path }); }
   catch (e) { log(e.message, "e"); status("Hata"); return; }
   S.data = d; S.loadedPath = path; S.mask = new Set(LS.get("mask:" + path, []));
+  updateDensInfo();
   resetResults();
   addRecent(S.dir);
   const li = S.entries.findIndex((e) => e.path === path);
@@ -397,6 +398,10 @@ function readOpts() {
       const v = Math.min(1, Math.max(0.15, el.value === "" ? 0.5 : +el.value));
       el.value = v; o[k] = v;
     }
+    else if (k === "density") {              // model sıklığı çarpanı, 0.5–4
+      const v = Math.min(4, Math.max(0.5, el.value === "" || !isFinite(+el.value) ? 1 : +el.value));
+      el.value = v; o[k] = v;
+    }
     else if (el.type === "number") o[k] = el.value === "" ? null : +el.value;
     else o[k] = el.value;
   });
@@ -408,6 +413,28 @@ function writeOpts(o) {
     if (el.type === "checkbox") el.checked = !!o[k];
     else el.value = o[k] === null || o[k] === undefined ? "" : o[k];
   });
+  syncDensPick();
+}
+// sıklık: hazır seçim kutusu ↔ sayı kutusu
+function syncDensPick() {
+  const v = +$("[data-opt=density]").value || 1, p = $("#densPick");
+  p.value = [...p.options].some((op) => op.value !== "" && +op.value === v) ? String(v) : "";
+  updateDensInfo();
+}
+let densTimer = 0, densSeq = 0;
+function updateDensInfo() {
+  clearTimeout(densTimer);
+  densTimer = setTimeout(async () => {
+    const el = $("#densInfo"); if (!el) return;
+    if (!S.loadedPath) { el.textContent = ""; return; }
+    const seq = ++densSeq;
+    const r = await api("/api/modelinfo", { path: S.loadedPath, options: readOpts(), mask: [...S.mask] }).catch((e) => ({ error: e.message }));
+    if (seq !== densSeq) return;
+    if (r.error) { el.textContent = ""; return; }
+    const ratio = r.cells / Math.max(1, r.n);
+    el.textContent = `Bu dosyada: ${r.cells} hücre` + (r.cols ? ` (${r.cols} sütun × ${r.layers} katman)` : ` · ${r.layers} katman`) +
+      ` · ilk katman ${r.t1 < 0.1 ? r.t1.toFixed(3) : r.t1.toFixed(2)} m · ${r.n} veri (hücre/veri ${ratio.toFixed(1)})`;
+  }, 250);
 }
 // yalnız dikdörtgen bloklara özgü ayarlar diğer hücre tiplerinde soluk
 function syncCellKind() {
@@ -1325,6 +1352,16 @@ function bind() {
   $("#btnStop").onclick = () => { if (S.batch && S.batch.running) stopBatch(); else stopInversion(); };
   $("#btnBatch").onclick = runBatch;
   $("#btnBatchStop").onclick = stopBatch;
+  $("#btnMap").onclick = () => {
+    // yollar URL'ye değil localStorage'a yazılır; harita sayfası oradan okur
+    const files = (S.allEntries || []).filter((e) => e.type === "file").map((e) => e.path);
+    const sel = files.filter((p) => S.sel.has(p));
+    const paths = sel.length ? sel : files;
+    if (!paths.length) { log("Harita / 3B: bu klasörde veri dosyası yok", "w"); return; }
+    LS.set("geo.files", paths);
+    window.open("map.html", "elris2d_map");
+    log(`Harita / 3B: ${paths.length} hat ${sel.length ? "(seçili)" : "(klasördeki tümü)"} açıldı`, "o");
+  };
   $("#btnSelClear").onclick = clearSelection;
   $("#btnEdit").onclick = () => { S.editing = !S.editing; $("#btnEdit").classList.toggle("on", S.editing); document.body.classList.toggle("editing", S.editing); };
   $("#btnTrim").onclick = trimBad;
@@ -1341,7 +1378,11 @@ function bind() {
   dd.querySelectorAll("a").forEach((a) => (a.onclick = () => { dd.classList.remove("open"); exportAs(a.dataset.fmt); }));
 
   $$(".presets button[data-preset]").forEach((b) => (b.onclick = () => setPreset(b.dataset.preset)));
-  $$("[data-opt]").forEach((el) => el.addEventListener("change", () => { LS.set("opts", readOpts()); $$(".presets button").forEach((b) => b.classList.remove("on")); }));
+  $$("[data-opt]").forEach((el) => el.addEventListener("change", () => { LS.set("opts", readOpts()); $$(".presets button").forEach((b) => b.classList.remove("on")); if (el.closest('[data-page="grid"]')) syncDensPick(); }));
+  $("#densPick").addEventListener("change", (e) => {
+    if (e.target.value === "") { $("[data-opt=density]").focus(); return; }
+    $("[data-opt=density]").value = e.target.value; LS.set("opts", readOpts()); updateDensInfo();
+  });
   $("#btnDefaults").onclick = () => { writeOpts(GRID_DEFAULTS); setPreset("standard"); syncCellKind(); };
   // ayar sekmeleri (son seçilen hatırlanır)
   const showTab = (t) => {

@@ -33,6 +33,9 @@
         </div>
       </div>
     </div>
+    <div class="tb-group">
+      <button id="btnMap" title="Seçili hatları (.loc konumlarıyla) haritaya yerleştir: derinlik dilimleri, 3B izoyüzeyler. Seçim yoksa klasördeki tüm .dat dosyaları. Yeni sekmede açılır.">🗺 Harita / 3B</button>
+    </div>
     <div class="spacer"></div>
     <div class="tb-group">
       <button id="btnTheme" title="Açık / koyu tema (T)">◐ Tema</button>
@@ -182,6 +185,9 @@
         <h4>Model hücreleri</h4>
         <label title="Model parametre hücrelerinin şekli. Voronoi ve üçgen hücreler düzensiz yerleşir ve derinlikle büyür. İleri çözüm her durumda aynı FEM ağında yapılır.">Hücre tipi
           <select data-opt="cell_kind"><option value="rect">Dikdörtgen bloklar</option><option value="voronoi">Voronoi çokgenleri</option><option value="triangle">Üçgenler</option></select></label>
+        <label title="Model hücrelerinin sıklığı (çarpan, 0.5–4). 1 = varsayılan. Büyük değer: daha ince katmanlar, daha dar bloklar (dikdörtgende elektrot aralığı başına ≈ çarpan kadar sütun), daha küçük Voronoi/üçgen hücreler. Blok/veri sınırı ve FEM ağı buna göre kendiliğinden büyür. Sık model daha yavaş çözülür.">Model sıklığı
+          <span class="dens-row"><select id="densPick" title="Hazır sıklık değerleri"><option value="0.5">Seyrek</option><option value="1">Normal</option><option value="1.5">Sık</option><option value="2">Çok sık</option><option value="3">En sık</option><option value="">Özel</option></select><input type="number" data-opt="density" step="0.25" min="0.5" max="4" value="1"></span></label>
+        <div class="hint" id="densInfo"></div>
         <label title="İlk katman kalınlığı = çarpan × elektrot aralığı (a). 0.15–1 arası. Voronoi/üçgende yüzey hücre boyutunu belirler.">İlk katman kalınlığı (× a) <input type="number" data-opt="first_layer_factor" value="0.5" step="0.05" min="0.15" max="1"></label>
         <label title="Voronoi/üçgende hücre boyutunun derinlikle büyüme hızını belirler">Katman kalınlık artışı <input type="number" data-opt="layer_factor" step="0.05" min="1" max="2"></label>
         <label>Derinlik çarpanı <input type="number" data-opt="depth_factor" step="0.1" min="0.3" max="3"></label>
@@ -222,7 +228,7 @@
       <div class="set-sec">
         <h4>Model kesiti</h4>
         <label>Model gösterimi
-          <select id="mview"><option value="smooth">Yumuşatılmış</option><option value="blocks">Bloklar / hücreler</option></select></label>
+          <select id="mview"><option value="smooth">Kontur kesiti</option><option value="blocks">Bloklar / hücreler</option></select></label>
         <label>Duyarlılık maskesi <input type="range" id="sensMask" min="0" max="0.2" step="0.005" value="0"></label>
         <label class="chk" title="Modelin sol-alt ve sağ-alt köşelerinde veri bulunmayan üçgen bölgeleri boş bırak (yapma kesit sınırından biraz geniş)"><input type="checkbox" id="cutCorners" checked> Model alt köşelerini kırp</label>
         <label class="chk"><input type="checkbox" id="trueScale"> Gerçek ölçek (1:1)</label>
