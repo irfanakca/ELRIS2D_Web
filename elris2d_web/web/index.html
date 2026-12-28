@@ -185,7 +185,7 @@
       <div class="set-page g-grid" data-page="grid">
       <div class="set-sec">
         <h4>Model hücreleri</h4>
-        <label title="Model parametre hücrelerinin şekli. Voronoi ve üçgen hücreler düzensiz yerleşir ve derinlikle büyür. İleri çözüm her durumda aynı FEM ağında yapılır.">Hücre tipi
+        <label title="Model parametre hücrelerinin şekli. Voronoi ve üçgen hücreler düzensiz yerleşir ve derinlikle büyür. Düz çözüm her durumda aynı FEM ağında yapılır.">Hücre tipi
           <select data-opt="cell_kind"><option value="rect">Dikdörtgen bloklar</option><option value="voronoi">Voronoi çokgenleri</option><option value="triangle">Üçgenler</option></select></label>
         <label title="Model hücrelerinin sıklığı (çarpan, 0.5–4). 1 = varsayılan. Büyük değer: daha ince katmanlar, daha dar bloklar (dikdörtgende elektrot aralığı başına ≈ çarpan kadar sütun), daha küçük Voronoi/üçgen hücreler. Blok/veri sınırı ve FEM ağı buna göre kendiliğinden büyür. Sık model daha yavaş çözülür.">Model sıklığı
           <span class="dens-row"><select id="densPick" title="Hazır sıklık değerleri"><option value="0.5">Seyrek</option><option value="1">Normal</option><option value="1.5">Sık</option><option value="2">Çok sık</option><option value="3">En sık</option><option value="">Özel</option></select><input type="number" data-opt="density" step="0.25" min="0.5" max="4" value="1"></span></label>
@@ -201,7 +201,7 @@
         <label class="chk" title="İşaretli değilse model her derinlikte ilk ve son elektroda kadar uzanır"><input type="checkbox" data-opt="trapezoid"> Trapez model (derinlikle daralan)</label>
       </div>
       <div class="set-sec">
-        <h4>İleri çözüm ağı (FEM)</h4>
+        <h4>Düz çözüm ağı (FEM)</h4>
         <label>Elektrotlar arası düğüm <input type="number" data-opt="nodes_per_spacing" step="1" min="2" max="8"></label>
       </div>
       </div>
