@@ -138,7 +138,10 @@ async function browse(path, selectName) {
     ...res.files.map((f) => ({ type: "file", ...f, path: S.dir + (S.dir.endsWith(res.sep) ? "" : res.sep) + f.name })),
   ];
   applyFilter(selectName);
-  $("#exFoot").textContent = `${res.dirs.length} klasör · ${res.files.length} veri dosyası`;
+  const hid = res.hidden || [];
+  $("#exFoot").textContent = `${res.dirs.length} klasör · ${res.files.length} veri dosyası` +
+    (hid.length ? ` · ${hid.length} veri olmayan .dat gizli` : "");
+  $("#exFoot").title = hid.length ? "RES2DINV veri dosyası olmadığı için listelenmeyen .dat dosyaları (model çıktısı, 3B veri vb.):\n" + hid.join("\n") : "";
 }
 
 function applyFilter(selectName) {

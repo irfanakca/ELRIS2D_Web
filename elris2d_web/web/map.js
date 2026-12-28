@@ -170,16 +170,48 @@ function setupCanvas(cv) {
   const ctx = cv.getContext("2d"); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   return { ctx, W: r.width, H: r.height };
 }
-function sliceImage(k, sc) {
-  const v = G.vol, c = document.createElement("canvas");
-  c.width = v.nx; c.height = v.ny;
-  const cx = c.getContext("2d"), im = cx.createImageData(v.nx, v.ny);
-  for (let j = 0; j < v.ny; j++) for (let i = 0; i < v.nx; i++) {
-    const val = at(k, j, i), o = ((v.ny - 1 - j) * v.nx + i) * 4;   // kuzey yukarı
-    if (!isFinite(val)) { im.data[o + 3] = 0; continue; }
-    const c3 = colorOf(sc, val); im.data[o] = c3[0]; im.data[o + 1] = c3[1]; im.data[o + 2] = c3[2]; im.data[o + 3] = 255;
+// Izgaradan çift doğrusal değer: (u, v) kesirli düğüm indisleri. En yakın düğüm boşsa NaN
+// (kapsama alanı en yakın komşuyla aynı kalır), değilse yalnız dolu köşelerin ağırlıklı ortalaması.
+function bilin(get, n1, n2, u, v) {
+  u = Math.max(0, Math.min(n1 - 1, u)); v = Math.max(0, Math.min(n2 - 1, v));
+  const i0 = Math.min(n1 - 2, Math.floor(u)), j0 = Math.min(n2 - 2, Math.floor(v));
+  if (n1 < 2 || n2 < 2) return get(Math.round(u), Math.round(v));
+  const fu = u - i0, fv = v - j0;
+  if (!isFinite(get(fu < 0.5 ? i0 : i0 + 1, fv < 0.5 ? j0 : j0 + 1))) return NaN;
+  let s = 0, w = 0;
+  const add = (i, j, ww) => { const x = get(i, j); if (isFinite(x) && ww > 0) { s += x * ww; w += ww; } };
+  add(i0, j0, (1 - fu) * (1 - fv)); add(i0 + 1, j0, fu * (1 - fv));
+  add(i0, j0 + 1, (1 - fu) * fv); add(i0 + 1, j0 + 1, fu * fv);
+  return w > 0 ? s / w : NaN;
+}
+// bir kesiti pw×ph piksellik görüntüye çevir; get(c, b): c = 0..n1-1 (soldan sağa), b = 0..n2-1 (aşağıdan yukarı
+// ya da flipV ile yukarıdan aşağı). Renk her pikselde ayrı seçildiği için bant sınırları keskin kalır.
+// nodes: görüntü ilk–son düğüm arasını kaplar (3B dörtgenleri); yoksa yarım hücre taşar (2B paneller)
+function rasterize(get, n1, n2, pw, ph, sc, flipV, nodes = false) {
+  pw = Math.max(1, Math.round(pw)); ph = Math.max(1, Math.round(ph));
+  const data = new Uint8ClampedArray(pw * ph * 4);
+  const U = (p, n, m) => (nodes ? (p / Math.max(1, m - 1)) * (n - 1) : ((p + 0.5) / m) * n - 0.5);
+  for (let py = 0; py < ph; py++) {
+    const vv = U(py, n2, ph), b = flipV ? vv : n2 - 1 - vv;
+    for (let px = 0; px < pw; px++) {
+      const val = bilin(get, n1, n2, U(px, n1, pw), b), o = (py * pw + px) * 4;
+      if (!isFinite(val)) continue;
+      const c3 = colorOf(sc, val); data[o] = c3[0]; data[o + 1] = c3[1]; data[o + 2] = c3[2]; data[o + 3] = 255;
+    }
   }
-  cx.putImageData(im, 0, 0);
+  return { data, w: pw, h: ph };
+}
+const sliceCache = new Map();
+function sliceImage(k, sc, pw, ph) {
+  const v = G.vol, dpr = window.devicePixelRatio || 1;
+  const W = Math.round(pw * dpr), H = Math.round(ph * dpr);
+  const key = [v.id, k, W, H, sc.lo, sc.hi, sc.ncol, $("#cCmap").value, $("#cRev").checked].join("|");
+  if (sliceCache.has(key)) return sliceCache.get(key);
+  const r = rasterize((i, j) => at(k, j, i), v.nx, v.ny, W, H, sc, false);
+  const c = document.createElement("canvas"); c.width = r.w; c.height = r.h;
+  c.getContext("2d").putImageData(new ImageData(r.data, r.w, r.h), 0, 0);
+  if (sliceCache.size > 120) sliceCache.clear();
+  sliceCache.set(key, c);
   return c;
 }
 // bir paneli çiz: (px,py,pw,ph) piksel alanı; eşit ölçek
@@ -190,9 +222,10 @@ function drawPanel(ctx, k, sc, px, py, pw, ph, opts) {
   const X = (x) => x0 + x * s, Y = (y) => y0 + h - y * s;
   ctx.save();
   ctx.fillStyle = css("--bg3"); ctx.globalAlpha = 0.35; ctx.fillRect(x0, y0, w, h); ctx.globalAlpha = 1;
-  ctx.imageSmoothingEnabled = true;
-  // yarım hücre taşma: hücre merkezleri ızgara düğümlerinde
-  ctx.drawImage(sliceImage(k, sc), X(-v.step / 2), Y(Hm + v.step / 2), (Wm + v.step) * s, (Hm + v.step) * s);
+  ctx.imageSmoothingEnabled = false;
+  // yarım hücre taşma: hücre merkezleri ızgara düğümlerinde; görüntü ekran çözünürlüğünde üretilir
+  const iw = (Wm + v.step) * s, ih = (Hm + v.step) * s;
+  ctx.drawImage(sliceImage(k, sc, iw, ih), X(-v.step / 2), Y(Hm + v.step / 2), iw, ih);
   if (opts.lines) {
     ctx.strokeStyle = css("--elec"); ctx.fillStyle = css("--elec"); ctx.lineWidth = 1;
     for (const t of v.traces) {
@@ -366,13 +399,13 @@ function buildGeom() {
   gl3.geomDirty = false; gl3.slicesDirty = true;
 }
 function arrBuf(a) { const gl = gl3.gl, b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, a, gl.STATIC_DRAW); return b; }
-function texFrom(w, h, px) {
+function texFrom(img) {
   const gl = gl3.gl, t = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, t);
   gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, img.w, img.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, img.a);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   return t;
@@ -383,13 +416,11 @@ function buildSlices() {
   for (const s of Object.values(gl3.tex)) { if (s) { gl.deleteTexture(s.tex); gl.deleteBuffer(s.buf); } }
   gl3.tex = {};
   const Wm = (v.nx - 1) * v.step, Hm = (v.ny - 1) * v.step, D = v.depths[v.nz - 1], d0 = v.depths[0];
+  // dokular ızgaradan ~8 kat ince (en çok ~1024 piksel) üretilir: renk bantları keskin
   const px = (n1, n2, get) => {
-    const a = new Uint8Array(n1 * n2 * 4);
-    for (let b = 0; b < n2; b++) for (let c = 0; c < n1; c++) {
-      const val = get(c, b), o = (b * n1 + c) * 4;
-      if (isFinite(val)) { const col = colorOf(sc, val); a[o] = col[0]; a[o + 1] = col[1]; a[o + 2] = col[2]; a[o + 3] = 255; }
-    }
-    return a;
+    const f = Math.max(1, Math.min(8, Math.floor(1024 / Math.max(n1, n2))));
+    const r = rasterize(get, n1, n2, (n1 - 1) * f + 1, (n2 - 1) * f + 1, sc, true, true);
+    return { a: new Uint8Array(r.data.buffer), w: r.w, h: r.h };
   };
   const quad = (p00, p10, p11, p01) => {   // (u,v) = (0,0) (1,0) (1,1) (0,1)
     const d = [...p00, 0, 0, ...p10, 1, 0, ...p11, 1, 1, ...p00, 0, 0, ...p11, 1, 1, ...p01, 0, 1];
@@ -398,17 +429,17 @@ function buildSlices() {
   // derinlik dilimleri tam derinlikte değil, ilk seviyeden itibaren
   if ($("#zOn").checked) {
     const k = Math.round(+$("#zPos").value * (v.nz - 1)), d = v.depths[k];
-    gl3.tex.z = { tex: texFrom(v.nx, v.ny, px(v.nx, v.ny, (i, j) => at(k, j, i))),
+    gl3.tex.z = { tex: texFrom(px(v.nx, v.ny, (i, j) => at(k, j, i))),
       buf: quad(w(0, 0, d), w(Wm, 0, d), w(Wm, Hm, d), w(0, Hm, d)) };
   }
   if ($("#yOn").checked) {
     const j = Math.round(+$("#yPos").value * (v.ny - 1)), y = j * v.step;
-    gl3.tex.y = { tex: texFrom(v.nx, v.nz, px(v.nx, v.nz, (i, k) => at(k, j, i))),
+    gl3.tex.y = { tex: texFrom(px(v.nx, v.nz, (i, k) => at(k, j, i))),
       buf: quad(w(0, y, d0), w(Wm, y, d0), w(Wm, y, D), w(0, y, D)) };
   }
   if ($("#xOn").checked) {
     const i = Math.round(+$("#xPos").value * (v.nx - 1)), x = i * v.step;
-    gl3.tex.x = { tex: texFrom(v.ny, v.nz, px(v.ny, v.nz, (j, k) => at(k, j, i))),
+    gl3.tex.x = { tex: texFrom(px(v.ny, v.nz, (j, k) => at(k, j, i))),
       buf: quad(w(x, 0, d0), w(x, Hm, d0), w(x, Hm, D), w(x, 0, D)) };
   }
   gl3.slicesDirty = false;
