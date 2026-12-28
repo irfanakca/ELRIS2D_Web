@@ -75,7 +75,7 @@ elris2d-web --dir samples
   Wenner-Schlumberger, genel dizilim; IP, topografya, uzak elektrot
 * L2 / L1 (robust) veri ve model kısıtları, sönüm takvimi, çizgi araması, quasi-Newton
 * Model hücreleri: dikdörtgen bloklar, Voronoi çokgenleri ya da üçgenler
-  (düzensiz yerleşim, derinlikle büyüyen hücreler; ileri çözüm aynı FEM ağında)
+  (düzensiz yerleşim, derinlikle büyüyen hücreler; düz çözüm aynı FEM ağında)
 * Ölçülen / hesaplanan yapma kesitler ve model; gerçek ölçek, duyarlılık maskesi,
   renk paletleri (ters çevrilebilir; EarthImager'ın 16 renkli skalası dahil), veri ve model için ayrı (oto/elle) renk ölçekleri,
   kesitlerin sağında dikey renk çubukları, değer etiketli kontur çizgileri
@@ -102,7 +102,7 @@ Henüz desteklenmeyenler: kuyu (borehole) verileri, ekvatoryal dipol-dipol.
 | Modül | İçerik |
 |---|---|
 | `elris2d_web/core/datfile.py` | `.DAT` okuyucu |
-| `elris2d_web/core/fwd.py` | 2.5B FEM ileri çözüm, karışık sınır koşulu, dalga sayısı kuadratürü, sayısal geometrik faktör, karşıtlık ilkesiyle Jacobian |
+| `elris2d_web/core/fwd.py` | 2.5B FEM düz çözüm, karışık sınır koşulu, dalga sayısı kuadratürü, sayısal geometrik faktör, karşıtlık ilkesiyle Jacobian |
 | `elris2d_web/core/fastlapack.py` | Bantlı Cholesky (LAPACK dpbtrf/dpbtrs) — ctypes ile GIL'siz, çok çekirdekli; bulunamazsa scipy'ye düşer |
 | `elris2d_web/core/inversion.py` | Düzgünlük kısıtlı Gauss-Newton, L1/L2, Broyden, doğrusal IP ters çözümü |
 | `elris2d_web/server.py`, `elris2d_web/web/` | Yerel web sunucusu ve arayüz |
