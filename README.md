@@ -78,6 +78,8 @@ elris2d-web --dir samples
   renk paletleri (ters çevrilebilir), veri ve model için ayrı (oto/elle) renk ölçekleri,
   kesitlerin sağında dikey renk çubukları, değer etiketli kontur çizgileri
 * Veri ayıklama (tıkla/sürükle), hatalı veri çıkarma, XYZ / blok / veri dışa aktarma, PNG
+* Toplu ters çözüm: dosya listesinde Ctrl+tık / Shift+tık (ya da Ctrl+A) ile birden çok dosya
+  seçilir, **▶ Seçilenleri çöz** hepsini aynı ayarlarla sırayla çözer ve her sonucu dosyanın yanına kaydeder
 * Açık / koyu tema, klavye kısayolları
 
 Henüz desteklenmeyenler: kuyu (borehole) verileri, ekvatoryal dipol-dipol.
@@ -102,6 +104,7 @@ pytest -q                 # sentetik testler, veri dosyası gerekmez
 ## Kısayollar
 
 ↑↓ dosyalar · Enter aç · Backspace üst klasör · Ctrl+F filtre · Ctrl+O klasör seç ·
+Ctrl+tık / Shift+tık / Ctrl+A / Boşluk çoklu seçim ·
 F5 ters çözüm · Esc durdur · E veri ayıklama · ←→ iterasyonlar · S ayarlar · T tema ·
 R renk ölçeğini ters çevir
 
