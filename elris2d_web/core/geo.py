@@ -29,6 +29,7 @@ numpy ile, vektörel.
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -263,6 +264,48 @@ def build_volume(lines: list[LineGrid], *, depths=None, n_levels=20, step=None,
         G = np.where(inside, G, np.nan)
         vol[k] = G.reshape(X.shape)
     return Volume(gx, gy, depths, vol, traces, hw)
+
+
+# ---------------------------------------------------------------- hacim dosyası (.elris3d)
+VOLUME_EXT = ".elris3d"
+VOLUME_FORMAT = "ELRIS2D_Web volume"
+
+
+def save_volume(path: str, V: Volume, meta: dict | None = None) -> None:
+    """Hacmi tek dosyaya yazar (sıkıştırılmış numpy ``npz``; ``np.load`` ile de okunur).
+    Eksenler ve log10(ρ) dizilerinin yanında hat izleri ve ``meta`` JSON olarak saklanır.
+    Önce geçici dosyaya yazılır: yarıda kesilirse eski dosya bozulmaz."""
+    head = dict(meta or {})
+    head.update(format=VOLUME_FORMAT, version=1, halfwidth=float(V.halfwidth),
+                traces=[{"name": n, "xy": np.asarray(P, float).tolist()} for n, P in V.traces])
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "wb") as fh:
+            np.savez_compressed(fh, meta=np.array(json.dumps(head, ensure_ascii=False)),
+                                x=np.asarray(V.x, float), y=np.asarray(V.y, float), z=np.asarray(V.z, float),
+                                log10=np.asarray(V.log10, np.float32))
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def load_volume(path: str) -> tuple[Volume, dict]:
+    """``save_volume`` dosyasını okur: (hacim, meta). Geçersiz dosyada ``ValueError``."""
+    try:
+        with np.load(path, allow_pickle=False) as f:
+            meta = json.loads(str(f["meta"][()]))
+            x, y, z, v = (np.asarray(f[k], float) for k in ("x", "y", "z", "log10"))
+        if meta.get("format") != VOLUME_FORMAT:
+            raise ValueError("biçim adı farklı")
+        if not (x.ndim == y.ndim == z.ndim == 1 and v.shape == (len(z), len(y), len(x)) and v.size):
+            raise ValueError("dizi boyutları uyuşmuyor")
+        traces = [(str(t["name"]), np.asarray(t["xy"], float).reshape(-1, 2)) for t in meta.pop("traces", [])]
+        return Volume(x, y, z, v, traces, float(meta.get("halfwidth", 0.0))), meta
+    except OSError:
+        raise
+    except Exception as e:                      # zip/JSON/anahtar hataları: tek anlaşılır ileti
+        raise ValueError(f"{os.path.basename(path)} geçerli bir ELRIS2D_Web hacim dosyası değil ({e})") from e
 
 
 # ---------------------------------------------------------------- izoyüzey
