@@ -630,6 +630,7 @@ function bind() {
   }));
   $("#sliceK").addEventListener("input", (e) => { G.k = +e.target.value; draw(); });
   $("#btnPlay").onclick = togglePlay;
+  $("#cCmap").addEventListener("change", () => { if ($("#cCmap").value === "earthimager") $("#cN").value = 16; });
   ["cCmap", "cRev", "cN", "cMin", "cMax"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));
   ["sShowLines", "sNames", "dBox", "isoAlpha"].forEach((id) => $("#" + id).addEventListener(id === "isoAlpha" ? "input" : "change", () => { saveOpts(); draw(); }));
   ["xOn", "yOn", "zOn"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));

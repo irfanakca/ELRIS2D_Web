@@ -1371,6 +1371,18 @@ function bind() {
   $("#btnResetMask").onclick = () => { S.mask.clear(); updateMaskButtons(); drawAll(); };
   $("#btnSettings").onclick = () => { $("#settings").classList.toggle("hidden"); $("#splitR").style.display = $("#settings").classList.contains("hidden") ? "none" : ""; $("#btnSettings").classList.toggle("on"); redraw(); };
   $("#btnHelp").onclick = () => ($("#help").hidden = false);
+  const openAbout = async () => {
+    $("#about").hidden = false;
+    const a = await api("/api/about").catch(() => null);
+    if (a) {
+      $("#aboutVer").textContent = "Sürüm " + a.version;
+      $("#aboutEnv").textContent = `Python ${a.python} · NumPy ${a.numpy} · SciPy ${a.scipy}`;
+    }
+  };
+  $("#btnAbout").onclick = openAbout;
+  $("#brand").onclick = openAbout;
+  // pencerenin dışına tıklayınca kapan
+  ["help", "about"].forEach((id) => $("#" + id).addEventListener("click", (e) => { if (e.target.id === id) e.target.hidden = true; }));
   $("#btnTheme").onclick = () => {
     const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
     document.documentElement.dataset.theme = t; LS.set("theme", t); drawAll();
@@ -1398,6 +1410,8 @@ function bind() {
   showTab(LS.get("setTab", "inv"));
   $("[data-opt=cell_kind]").addEventListener("change", syncCellKind);
   syncCellKind();
+  // EarthImager skalası 16 renktir: seçilince bantlar birebir denk gelsin
+  $("#cmap").addEventListener("change", () => { if ($("#cmap").value === "earthimager") $("#ncolors").value = 16; });
   VIEW_IDS.forEach((id) => $("#" + id).addEventListener(id === "sensMask" ? "input" : "change", () => { saveView(); syncRevBtn(); redraw(); }));
   // renk ölçeğini ters çevir: model panelindeki düğme ayarlardaki kutuyla eşli
   $("#btnRevCmap").onclick = () => { const c = $("#cmapRev"); c.checked = !c.checked; c.dispatchEvent(new Event("change")); };
@@ -1411,7 +1425,7 @@ function bind() {
     const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) && document.activeElement.type !== "range" && document.activeElement.type !== "checkbox" && document.activeElement.type !== "radio";
     if (e.key === "F5" || (e.ctrlKey && e.key === "Enter")) { e.preventDefault(); runInversion(); return; }
     if (e.key === "Escape") {
-      $("#help").hidden = true;
+      if (!$("#help").hidden || !$("#about").hidden) { $("#help").hidden = true; $("#about").hidden = true; return; }
       if (S.batch && S.batch.running) stopBatch(); else if (S.running) stopInversion(); else if (S.sel.size) clearSelection();
       return;
     }

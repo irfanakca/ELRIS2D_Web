@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ELRIS2D_Web</title>
+<link rel="icon" type="image/svg+xml" href="logo.svg">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div id="app">
   <!-- ÜST ARAÇ ÇUBUĞU -->
   <header id="toolbar">
-    <div class="brand"><span class="logo">◭</span> ELRIS<b>2D</b><span class="brand-sub">Web</span></div>
+    <div class="brand" id="brand" title="ELRIS2D_Web hakkında"><img class="logo-img" src="logo.svg" alt=""><span>ELRIS<b>2D</b><span class="brand-sub">Web</span></span></div>
     <div class="tb-group">
       <button id="btnRun" class="primary" title="Ters çözümü başlat (F5 / Ctrl+Enter)">▶ Ters çözüm</button>
       <button id="btnStop" title="Durdur (Esc)" disabled>■ Durdur</button>
@@ -41,6 +42,7 @@
       <button id="btnTheme" title="Açık / koyu tema (T)">◐ Tema</button>
       <button id="btnSettings" class="toggle on" title="Ayarlar panelini aç/kapat (S)">⚙ Ayarlar</button>
       <button id="btnHelp" title="Kısayollar (?)">?</button>
+      <button id="btnAbout" title="ELRIS2D_Web hakkında">ⓘ</button>
     </div>
   </header>
 
@@ -214,7 +216,7 @@
             <option value="viridis">Viridis</option>
             <option value="spectral">Spektral</option>
             <option value="geosoft">Geosoft benzeri</option>
-            <option value="earthimager">EarthImager benzeri</option>
+            <option value="earthimager">EarthImager (16 renk)</option>
             <option value="gray">Gri</option>
           </select></label>
         <label class="chk"><input type="checkbox" id="cmapRev"> Renk ölçeğini ters çevir</label>
@@ -290,6 +292,29 @@
       </table>
       <p class="muted">Yapma kesitte ayıklama modunda noktalara tıklayarak veriyi çıkarın/geri alın; sürükleyerek dikdörtgen seçim yapabilirsiniz.</p>
       <button onclick="document.getElementById('help').hidden=true">Kapat</button>
+    </div>
+  </div>
+
+  <!-- HAKKINDA -->
+  <div id="about" class="modal" hidden>
+    <div class="modal-body about-body">
+      <div class="about-head">
+        <img src="logo.svg" alt="" class="about-logo">
+        <div>
+          <div class="about-name">ELRIS<b>2D</b><span>_Web</span></div>
+          <div class="about-tag">2B elektrik özdirenç / IP ters çözümü</div>
+          <div class="about-ver mono" id="aboutVer"></div>
+        </div>
+      </div>
+      <p>Claude destekli olarak <b>İrfan Akca</b> tarafından geliştirilmiştir.</p>
+      <table class="about-tbl">
+        <tr><td>Kaynak kod</td><td><a href="https://github.com/irfanakca/ELRIS2D_Web" target="_blank" rel="noopener">github.com/irfanakca/ELRIS2D_Web</a></td></tr>
+        <tr><td>Hata / öneri</td><td><a href="https://github.com/irfanakca/ELRIS2D_Web/issues" target="_blank" rel="noopener">GitHub Issues</a></td></tr>
+        <tr><td>Sürümler</td><td><a href="https://github.com/irfanakca/ELRIS2D_Web/releases" target="_blank" rel="noopener">İndirmeler ve sürüm notları</a></td></tr>
+        <tr><td>Lisans</td><td>MIT</td></tr>
+      </table>
+      <p class="muted about-env mono" id="aboutEnv"></p>
+      <button onclick="document.getElementById('about').hidden=true">Kapat</button>
     </div>
   </div>
 </div>
