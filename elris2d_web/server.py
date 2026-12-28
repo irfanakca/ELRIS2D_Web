@@ -485,6 +485,12 @@ def job_status(jid):
     job = JOBS.get(jid)
     if not job:
         return jsonify({"error": "iş yok"}), 404
+    if request.args.get("lite"):
+        # toplu ters çözüm kuyruğu için hafif durum: model/veri dizileri gönderilmez
+        h = job["history"]
+        return jsonify({"status": job["status"], "error": job.get("error"), "n_hist": len(h),
+                        "rms": h[-1]["rms"] if h else None, "rms0": h[0]["rms"] if h else None,
+                        "file": job.get("file")})
     since = int(request.args.get("since", 0))
     out = {"status": job["status"], "error": job.get("error"), "mesh": job.get("mesh"),
            "history": job["history"][since:], "n_hist": len(job["history"])}
