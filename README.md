@@ -1,4 +1,4 @@
-<img src="elris2d_web/web/logo.svg" width="96" alt="ELRIS2D logo" align="right">
+<img src="elris2d_web/web/logo.svg" width="160" alt="ELRIS2D logo" align="right">
 
 # ELRIS2D_Web — 2B özdirenç / IP ters çözüm
 
