@@ -1,7 +1,7 @@
 """Düzensiz (unstructured) model hücreleri: Voronoi çokgenleri ve üçgenler.
 
 Model bölgesi (ilk–son elektrot × 0–taban derinliği) dikdörtgen bloklar yerine
-çokgen hücrelere bölünür.  İleri çözüm yine düzenli FEM ağında yapılır: her FEM
+çokgen hücrelere bölünür.  Düz çözüm yine düzenli FEM ağında yapılır: her FEM
 hücresi, merkezini içeren model hücresine atanır (merkez model bölgesinin
 dışındaysa bölgeye kıstırılır -> kenar ve taban dolgusu en yakın hücrenin
 değerini alır).  Düzgünlük operatörü komşu hücre çiftleri üzerinden kurulur.

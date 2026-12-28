@@ -1,4 +1,4 @@
-"""2.5B özdirenç ileri çözümü ve Jacobian (duyarlılık) hesabı.
+"""2.5B özdirenç düz çözümü ve Jacobian (duyarlılık) hesabı.
 
 Yöntem
 ------
@@ -416,10 +416,10 @@ class FEMesh:
 
 
 # --------------------------------------------------------------------------
-# İleri çözücü
+# Düz çözücü
 # --------------------------------------------------------------------------
 class Forward:
-    """Bir ölçü seti + model ızgarası için ileri çözüm ve Jacobian."""
+    """Bir ölçü seti + model ızgarası için düz çözüm ve Jacobian."""
 
     def __init__(self, survey: Survey, model: ModelGrid, nodes_per_spacing: int = 4,
                  n_leg: int = 5, n_lag: int = 4):
