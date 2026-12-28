@@ -513,7 +513,6 @@ def _run_job(jid: str, path: str, opts: dict, mask: list):
                 mm, calc, rms = r
                 job["ip"] = {"m": mm.tolist(), "calc": calc.tolist(), "rms": rms}
         final = "iptal" if inv.cancelled else "bitti"
-        job["status"] = final   # _save_result bu durumu da kaydeder
         if len(job["history"]) > 1:
             job["status"] = "kaydediliyor"   # istemci dosya yolu hazır olmadan 'bitti' görmesin
             job["file"] = _save_result({**job, "status": final})
