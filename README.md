@@ -87,6 +87,8 @@ elris2d-web --dir samples
   Hatların kayıtlı ters çözümlerinden derinlik dilimi haritaları ve 3B hacim oluşturulur.
   3B görünümde izoyüzeyler ile X/Y/derinlik kesitleri gösterilir; düşey abartma ayarlanabilir.
   PNG ve hacim CSV (x, y, derinlik, ρ) olarak dışa aktarılabilir
+* Dosya listesi doğal sıralı (a1, a2 … a9, a10). RES2DINV veri dosyası olmayan `.dat` dosyaları
+  (model çıktıları `*_modres.dat`, RES3DINV dosyaları vb.) gizlenir; sayıları listenin altında görünür
 * Açık / koyu tema, klavye kısayolları
 
 Henüz desteklenmeyenler: kuyu (borehole) verileri, ekvatoryal dipol-dipol.
