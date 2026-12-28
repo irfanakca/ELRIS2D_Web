@@ -88,6 +88,7 @@ elris2d-web --dir samples
   elektrot başına x y) konumlanır. Konum yoksa başlangıç noktası, azimut ve hat aralığından `.loc` üretilir.
   Hatların kayıtlı ters çözümlerinden derinlik dilimi haritaları ve 3B hacim oluşturulur.
   3B görünümde izoyüzeyler ile X/Y/derinlik kesitleri gösterilir; düşey abartma ayarlanabilir.
+  Dilimlere ve 3B kesitlere ızgara ve (değerli) kontur çizgileri eklenebilir.
   PNG ve hacim CSV (x, y, derinlik, ρ) olarak dışa aktarılabilir.
   **💾 Hacmi kaydet** hacmi, hat izlerini ve görünüm ayarlarını tek bir `.elris3d` dosyasına yazar;
   **📂 Hacim aç** bunu `.dat` / `.loc` dosyaları olmadan da geri yükler
