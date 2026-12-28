@@ -17,7 +17,7 @@ from scipy.linalg import cho_factor, cho_solve, LinAlgError, solve
 from scipy.sparse import csr_matrix
 
 from .datfile import Survey
-from .fwd import Forward, ModelGrid, make_model
+from .fwd import Forward, ModelGrid, make_model, DENSITY_MIN, DENSITY_MAX
 from .cells import roughness_poly
 from .fastlapack import blas_threads
 
@@ -50,6 +50,7 @@ class InvOptions:
     max_block_ratio: float = 10.0
     trapezoid: bool = False         # False: model tüm katmanlarda ilk-son elektroda kadar tam genişlik
     cell_kind: str = "rect"         # model hücreleri: "rect" (bloklar) | "voronoi" | "triangle"
+    density: float = 1.0            # model sıklığı: >1 daha küçük/çok hücre, <1 daha iri (0.5–4)
 
 
 @dataclass
@@ -114,8 +115,13 @@ class Inversion:
                                              layer_factor=o.layer_factor,
                                              depth_factor=o.depth_factor, half_width=o.half_width,
                                              max_block_ratio=o.max_block_ratio, trapezoid=o.trapezoid,
-                                             cell_kind=o.cell_kind))
-        self.fwd = Forward(survey, self.model, nodes_per_spacing=o.nodes_per_spacing)
+                                             cell_kind=o.cell_kind, density=o.density))
+        # sık modelde hücreler FEM elemanlarından küçük kalmasın diye ağ da sıklaşır
+        d = float(np.clip(o.density or 1.0, DENSITY_MIN, DENSITY_MAX))
+        nps = int(o.nodes_per_spacing)
+        if d > 1:
+            nps = min(12, max(nps, int(np.ceil(nps * d))))
+        self.fwd = Forward(survey, self.model, nodes_per_spacing=nps)
         self.fwd.calibrate()
         if self.model.cells is not None:
             self.C, self.cw, self.nh = roughness_poly(self.model.cells, self.model.layer_depths,

@@ -95,20 +95,41 @@ class ModelGrid:
 
 
 FIRST_LAYER_MIN, FIRST_LAYER_MAX = 0.15, 1.0   # ilk katman kalınlığı / elektrot aralığı
+DENSITY_MIN, DENSITY_MAX = 0.5, 4.0            # model sıklığı çarpanı
+
+
+def _density_opts(o: dict) -> dict:
+    """Model sıklığı d: ilk katman 1/d inceliğinde, kalınlık artışı (f-1)/√d,
+    blok/veri sınırı d² kat; dikdörtgende elektrot aralığı başına ≈ d sütun.
+    d = 1 eski davranışın aynısıdır."""
+    d = float(np.clip(o.get("density") or 1.0, DENSITY_MIN, DENSITY_MAX))
+    o = dict(o, density=d)
+    if d != 1.0:
+        o["layer_factor"] = 1.0 + (float(o["layer_factor"]) - 1.0) / np.sqrt(d)
+        o["max_block_ratio"] = float(o["max_block_ratio"]) * d * d
+        if o["first_layer"]:
+            o["first_layer"] = float(o["first_layer"]) / d
+    return o
 
 
 def make_model(survey: Survey, opts: dict | None = None) -> ModelGrid:
     o = {"first_layer": None, "first_layer_factor": 0.5, "layer_factor": 1.10, "depth_factor": 1.0,
-         "half_width": False, "trapezoid": True, "max_block_ratio": 10.0, "cell_kind": "rect"}
+         "half_width": False, "trapezoid": True, "max_block_ratio": 10.0, "cell_kind": "rect", "density": 1.0}
     if opts:
         o.update({k: v for k, v in opts.items() if v is not None})
+    o = _density_opts(o)
     if o["cell_kind"] in ("voronoi", "triangle"):
         return _make_poly_model(survey, o)
     el = survey.electrodes()
     ex = np.unique(np.round(el[:, 0], 6))
-    if o["half_width"]:
-        mids = 0.5 * (ex[:-1] + ex[1:])
-        edges = np.sort(np.concatenate([ex, mids]))
+    d = o["density"]
+    per = (2 if o["half_width"] else 1) * d          # elektrot aralığı başına sütun
+    if per >= 1.5:
+        k = int(per + 0.5)
+        sub = ex[:-1, None] + np.diff(ex)[:, None] * (np.arange(k) / k)[None, :]
+        edges = np.concatenate([sub.ravel(), ex[-1:]])
+    elif per < 0.75 and len(ex) > 4:                  # seyrek: iki aralıkta bir sütun
+        edges = np.concatenate([ex[:-1:2], ex[-1:]])
     else:
         edges = ex.copy()
     mg = _build_model(survey, edges, o)
@@ -128,7 +149,7 @@ def _make_poly_model(survey: Survey, o: dict) -> ModelGrid:
     ex = np.unique(np.round(survey.electrodes()[:, 0], 6))
     base = _build_model(survey, ex.copy(), {**o, "trapezoid": False})
     cells = build_cells(o["cell_kind"], float(ex[0]), float(ex[-1]), base.layer_depths, survey.unit,
-                        max_cells=int(max(50, o["max_block_ratio"] * survey.n)))
+                        max_cells=int(max(50, o["max_block_ratio"] * survey.n)), density=o["density"])
     lay = cells.layer_index(base.layer_depths)
     bb = np.array([(p[:, 0].min(), p[:, 0].max()) for p in cells.polys])
     blocks = np.column_stack([lay, -np.ones(cells.n), -np.ones(cells.n), bb[:, 0], bb[:, 1]])
@@ -140,11 +161,13 @@ def _build_model(survey: Survey, edges: np.ndarray, o: dict) -> ModelGrid:
     doi = median_depth(survey) * o["depth_factor"]
     # ilk katman kalınlığı = çarpan × elektrot aralığı (0.15–1); "first_layer" (m) verilirse o geçerli
     fac = float(np.clip(o["first_layer_factor"], FIRST_LAYER_MIN, FIRST_LAYER_MAX))
-    t1 = o["first_layer"] or fac * survey.unit
+    dens = float(o.get("density") or 1.0)
+    t1 = o["first_layer"] or fac * survey.unit / dens
     # Kalınlıklar: t1, t1, t1*f, t1*f^2, ...
     depths = [t1]
     th = t1
-    while depths[-1] < 0.98 * doi.max() and len(depths) < 60:
+    nmax = int(min(160, 60 * max(1.0, dens)))
+    while depths[-1] < 0.98 * doi.max() and len(depths) < nmax:
         if len(depths) >= 2:
             th *= o["layer_factor"]
         depths.append(depths[-1] + th)

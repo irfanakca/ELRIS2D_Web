@@ -68,16 +68,19 @@ class PolyCells:
 
 # --------------------------------------------------------------------------
 def build_cells(kind: str, x0: float, x1: float, layer_depths: np.ndarray, unit: float,
-                max_cells: int | None = None) -> PolyCells:
+                max_cells: int | None = None, density: float = 1.0) -> PolyCells:
+    """density d: yüzey hücre boyutu 1/d, derinlikle büyüme 1/d kat (katmanlar
+    make_model'de zaten 1/d inceltilmiş ve büyümesi √d yavaşlatılmış gelir)."""
     if kind not in ("voronoi", "triangle"):
         raise ValueError(f"hücre tipi {kind!r} desteklenmiyor")
+    d = max(float(density or 1.0), 1e-3)
     layer_depths = np.asarray(layer_depths, float)
     zb = float(layer_depths[-1])
-    t1 = float(layer_depths[0])
+    t1 = float(layer_depths[0]) * d                  # sıklık öncesi ilk katman
     th = np.diff(np.concatenate([[0.0], layer_depths]))
     f = th[-1] / th[-2] if len(th) >= 3 and th[-2] > 0 else 1.1
-    h0 = max(np.sqrt(unit * t1), 0.3 * unit)
-    g = max(0.1, 2.0 * (f - 1.0))
+    h0 = max(np.sqrt(unit * t1), 0.3 * unit) / d
+    g = max(0.1 / d, 2.0 * (f - 1.0) / np.sqrt(d))
     scale = 1.0
     for _ in range(12):
         size = (lambda z, s=scale: s * (h0 + g * np.asarray(z)))
