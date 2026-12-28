@@ -80,6 +80,22 @@ input:focus, select:focus, button:focus-visible { outline: 1px solid var(--acc);
 .badge.res { color: #2e9d5b; border-color: #2e9d5b88; white-space: nowrap; }
 .brand-sub { font-size: 11px; margin-left: 4px; color: var(--fg3); letter-spacing: 1px; }
 .mini-btn { font-size: 11.5px; padding: 1px 7px; }
+/* çoklu seçim + toplu ters çözüm */
+.fr.sel { background: color-mix(in srgb, var(--acc) 22%, transparent); }
+.fr.sel .ic { position: relative; }
+.fr.sel .ic::after { content: "✓"; position: absolute; right: -4px; bottom: -4px; font-size: 9px; font-weight: 700; color: var(--acc); }
+.fr.sel.cur { background: color-mix(in srgb, var(--acc) 32%, transparent); }
+#fileList .fr.sel .nm { font-weight: 600; }
+.badge.bq { color: var(--fg3); }
+.badge.brun { color: var(--acc); border-color: var(--acc); }
+.badge.berr { color: #d9433b; border-color: #d9433b88; }
+.sel-bar { border-top: 1px solid var(--line); padding: 6px 8px; display: flex; flex-direction: column; gap: 5px; background: var(--bg3); }
+.sel-bar[hidden] { display: none; }
+.sel-row { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--fg2); }
+.sel-row .spacer { flex: 1; }
+.sel-row button.primary, .sel-row #btnBatchStop { flex: 1; }
+.sel-prog { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; }
+.sel-prog > div { height: 100%; width: 0; background: var(--acc); transition: width .3s; }
 .ex-foot { padding: 4px 8px; font-size: 11px; color: var(--fg3); border-top: 1px solid var(--line); }
 
 /* center */

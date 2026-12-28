@@ -33,6 +33,8 @@ const S = {
   hist: [], model: null, keep: null, sens: null, smooth: null, ip: null,
   iter: 0, follow: true, gridCache: new Map(), editing: false,
   results: {}, src: null,   // ters çözüm sonucu
+  sel: new Set(), anchor: -1,   // çoklu seçim (dosya yolları) ve Shift aralığının başlangıcı
+  batch: null,                  // toplu ters çözüm kuyruğu
 };
 const RES_FIELDS = ["hist", "model", "keep", "sens", "ip", "job"];
 function newResult(source) { return { source, hist: [], model: null, keep: null, sens: null, ip: null, job: null }; }
@@ -124,6 +126,7 @@ async function browse(path, selectName) {
   let res;
   try { res = await api("/api/browse?path=" + encodeURIComponent(path)); }
   catch (e) { log(e.message, "e"); if (path !== S.defaultDir) return browse(S.defaultDir); return; }
+  if (S.dir !== res.path) { S.sel.clear(); S.anchor = -1; }   // seçim yalnız bulunulan klasörde geçerli
   S.dir = res.path; S.parent = res.parent;
   LS.set("dir", S.dir);
   $("#pathInput").value = S.dir;
@@ -161,14 +164,136 @@ const ERT_ICON = `<svg class="ert-ic" viewBox="0 0 18 14" width="18" height="14"
 function renderList() {
   const el = $("#fileList");
   el.innerHTML = S.entries.map((e, i) => {
-    const cls = ["fr", e.type === "file" ? "file" : "dir", i === S.cur ? "cur" : "", e.path === S.loadedPath ? "loaded" : ""].join(" ");
+    const cls = ["fr", e.type === "file" ? "file" : "dir", i === S.cur ? "cur" : "", e.path === S.loadedPath ? "loaded" : "",
+      e.type === "file" && S.sel.has(e.path) ? "sel" : ""].join(" ");
     if (e.type !== "file")
       return `<div class="${cls}" data-i="${i}"><span class="ic">${e.type === "up" ? "↰" : "▸"}</span><span class="nm">${e.name}</span><span></span></div>`;
     const sub = [e.array, e.n ? e.n + " veri" : "", fmtSize(e.size)].filter(Boolean).join(" · ");
     return `<div class="${cls}" data-i="${i}" title="${(e.title || "").replace(/"/g, "&quot;")}"><span class="ic">${ERT_ICON}</span><span class="nm">${e.name}</span>` +
-      `<span>${e.has_result ? '<span class="badge res" title="Kayıtlı ters çözüm sonucu var">✓ sonuç</span>' : ""}</span><div class="sub">${sub}</div></div>`;
+      `<span class="bdg">${rowBadge(e)}</span><div class="sub">${sub}</div></div>`;
   }).join("");
   scrollCurIntoView();
+  renderSelBar();
+}
+function rowBadge(e) {
+  const b = S.batch && S.batch.items.get(e.path);
+  if (b) {
+    if (b.state === "wait") return '<span class="badge bq" title="Toplu ters çözüm sırasında bekliyor">⏳ sırada</span>';
+    if (b.state === "run") return `<span class="badge brun" title="Ters çözüm çalışıyor">⟳ ${b.it ? "it " + b.it : "kuruluyor"}</span>`;
+    if (b.state === "done") return `<span class="badge res" title="Toplu ters çözüm tamamlandı, sonuç kaydedildi">✓ ${b.rms != null ? b.rms.toFixed(2) + " %" : "sonuç"}</span>`;
+    if (b.state === "error") return `<span class="badge berr" title="${(b.error || "").replace(/"/g, "&quot;")}">✗ hata</span>`;
+    if (b.state === "skip" && !e.has_result) return '<span class="badge bq" title="Toplu ters çözüm durduruldu">– atlandı</span>';
+  }
+  return e.has_result ? '<span class="badge res" title="Kayıtlı ters çözüm sonucu var">✓ sonuç</span>' : "";
+}
+function updateRowBadge(path) {
+  const i = S.entries.findIndex((e) => e.path === path); if (i < 0) return;
+  const r = $(`#fileList .fr[data-i="${i}"] .bdg`); if (r) r.innerHTML = rowBadge(S.entries[i]);
+}
+
+// ============================================================ çoklu seçim + toplu ters çözüm
+function fileIdx() { return S.entries.map((e, i) => (e.type === "file" ? i : -1)).filter((i) => i >= 0); }
+function selectClick(i, ev) {
+  const e = S.entries[i]; if (!e || e.type !== "file") return false;
+  if (ev.shiftKey) {
+    const a = S.anchor >= 0 && S.entries[S.anchor] ? S.anchor : (S.cur >= 0 ? S.cur : i);
+    if (!ev.ctrlKey && !ev.metaKey) S.sel.clear();
+    for (let k = Math.min(a, i); k <= Math.max(a, i); k++) if (S.entries[k].type === "file") S.sel.add(S.entries[k].path);
+  } else if (ev.ctrlKey || ev.metaKey) {
+    if (!S.sel.size && S.loadedPath && S.loadedPath !== e.path && S.entries.some((x) => x.path === S.loadedPath)) S.sel.add(S.loadedPath);
+    if (S.sel.has(e.path)) S.sel.delete(e.path); else S.sel.add(e.path);
+    S.anchor = i;
+  } else return false;
+  setCur(i); renderList();
+  return true;
+}
+function selectAllFiles() { fileIdx().forEach((i) => S.sel.add(S.entries[i].path)); renderList(); }
+function clearSelection() { S.sel.clear(); S.anchor = -1; renderList(); }
+function renderSelBar() {
+  const bar = $("#selBar"); if (!bar) return;
+  const b = S.batch;
+  if (b && b.running) {
+    const n = b.order.length, done = b.order.filter((p) => ["done", "error", "skip"].includes(b.items.get(p).state)).length;
+    bar.hidden = false;
+    $("#selInfo").textContent = `Toplu ters çözüm: ${done}/${n}`;
+    $("#selProg").style.width = (done / n * 100) + "%";
+    $("#btnBatch").hidden = true; $("#btnBatchStop").hidden = false; $("#btnSelClear").hidden = true;
+    return;
+  }
+  const n = S.sel.size;
+  bar.hidden = n < 1;
+  $("#selInfo").textContent = `${n} dosya seçili`;
+  $("#selProg").style.width = "0";
+  $("#btnBatch").hidden = false; $("#btnBatchStop").hidden = true; $("#btnSelClear").hidden = false;
+  $("#btnBatch").disabled = n < 1 || !!S.running;
+  $("#btnBatch").textContent = `▶ Seçilenleri çöz (${n})`;
+}
+
+async function runBatch() {
+  if (S.batch && S.batch.running) return;
+  if (S.running) { log("Önce çalışan ters çözümü bitirin ya da durdurun.", "w"); return; }
+  // listedeki sırayla (ekranda görünen sıra)
+  const order = S.allEntries.filter((e) => e.type === "file" && S.sel.has(e.path)).map((e) => e.path);
+  if (!order.length) return;
+  const opts = readOpts();
+  LS.set("opts", opts);
+  if (S.loadedPath) LS.set("mask:" + S.loadedPath, [...S.mask]);
+  S.batch = { running: true, stop: false, order, opts, job: null, t0: performance.now(),
+    items: new Map(order.map((p) => [p, { state: "wait" }])) };
+  $("#btnRun").disabled = true; $("#btnStop").disabled = false;
+  renderList();
+  const name = (p) => p.split(/[\\/]/).pop();
+  log(`Toplu ters çözüm başladı: ${order.length} dosya, aynı ayarlar (${opts.cell_kind || "rect"}, ` +
+    `${opts.constraint === "model" ? "pürüzsüz model" : "klasik"}, ${opts.data_norm}/${opts.model_norm}, en çok ${opts.max_iter} iterasyon)`, "o");
+  for (const p of order) {
+    const it = S.batch.items.get(p);
+    if (S.batch.stop) { it.state = "skip"; updateRowBadge(p); continue; }
+    it.state = "run"; updateRowBadge(p); renderSelBar();
+    const mask = LS.get("mask:" + p, []);
+    status(`Toplu: ${name(p)}`);
+    try {
+      const r = await api("/api/invert", { path: p, options: opts, mask });
+      S.batch.job = r.job; it.job = r.job;
+      for (;;) {
+        await new Promise((res) => setTimeout(res, 300));
+        const q = await api(`/api/job/${r.job}?lite=1`);
+        const itn = Math.max(0, q.n_hist - 1);
+        if (itn !== it.it) { it.it = itn; updateRowBadge(p); }
+        if (q.status === "hata") throw new Error(q.error || "bilinmeyen hata");
+        if (q.status === "bitti" || q.status === "iptal") {
+          it.rms = q.rms; it.rms0 = q.rms0; it.iters = itn;
+          it.state = q.status === "iptal" ? "skip" : "done";
+          break;
+        }
+      }
+      if (it.state === "done") {
+        const fe = S.allEntries.find((e) => e.path === p); if (fe) fe.has_result = true;
+        log(`  ${name(p)}: ${it.iters} iterasyon, RMS ${it.rms0.toFixed(2)} → ${it.rms.toFixed(2)} %` + (mask.length ? ` (${mask.length} veri çıkarıldı)` : ""), "o");
+        if (p === S.loadedPath && !S.running) { await restoreSaved({ job: r.job, mask }); drawAll(); }
+      } else log(`  ${name(p)}: durduruldu`, "w");
+    } catch (e) {
+      it.state = "error"; it.error = e.message;
+      log(`  ${name(p)}: HATA – ${e.message}`, "e");
+    }
+    updateRowBadge(p); renderSelBar();
+  }
+  const b = S.batch, items = [...b.items.values()];
+  const ok = items.filter((x) => x.state === "done"), bad = items.filter((x) => x.state === "error").length;
+  const rms = ok.map((x) => x.rms);
+  log(`Toplu ters çözüm ${b.stop ? "durduruldu" : "bitti"}: ${ok.length}/${b.order.length} tamamlandı` + (bad ? `, ${bad} hata` : "") +
+    (rms.length ? `, RMS ${Math.min(...rms).toFixed(2)}–${Math.max(...rms).toFixed(2)} %` : "") +
+    `, toplam ${((performance.now() - b.t0) / 1000).toFixed(1)} s.` +
+    (ok.length ? " Sonuçlar her dosyanın yanına kaydedildi; görmek için dosyayı açın." : ""), "o");
+  b.running = false; b.job = null;
+  $("#btnRun").disabled = !S.data; $("#btnStop").disabled = !S.running;
+  status("Hazır");
+  renderSelBar();
+}
+async function stopBatch() {
+  const b = S.batch; if (!b || !b.running) return;
+  b.stop = true;
+  if (b.job) { try { await api(`/api/job/${b.job}/cancel`, {}); } catch { /* iş bitmiş olabilir */ } }
+  log("Toplu ters çözüm durduruluyor…", "w");
 }
 function scrollCurIntoView() {
   const c = $("#fileList .fr.cur"); if (c) c.scrollIntoView({ block: "nearest" });
@@ -315,6 +440,7 @@ function loadView() { const v = LS.get("view", {}); VIEW_IDS.forEach((id) => { i
 // ============================================================ ters çözüm
 async function runInversion() {
   if (!S.data || S.running) return;
+  if (S.batch && S.batch.running) { log("Toplu ters çözüm çalışıyor; bitmesini bekleyin ya da durdurun.", "w"); return; }
   S.results.main = newResult("main");
   useResult("main");
   $("#iterSlider").disabled = true; $("#btnExport").disabled = true; $("#btnTrim").disabled = true;
@@ -322,7 +448,7 @@ async function runInversion() {
   const opts = readOpts();
   LS.set("opts", opts);
   S.running = true; S.follow = true;
-  $("#btnRun").disabled = true; $("#btnStop").disabled = false;
+  $("#btnRun").disabled = true; $("#btnStop").disabled = false; renderSelBar();
   status("Ağ kuruluyor…");
   log(`Ters çözüm başladı (${S.mask.size ? S.mask.size + " veri çıkarıldı, " : ""}${opts.constraint === "model" ? "pürüzsüz model" : "klasik"}, ${opts.data_norm}/${opts.model_norm}, Jacobian: ${opts.jacobian})`);
   try {
@@ -379,8 +505,9 @@ async function poll() {
 }
 function finishRun() {
   S.running = false;
-  $("#btnRun").disabled = !S.data; $("#btnStop").disabled = true;
+  $("#btnRun").disabled = !S.data || !!(S.batch && S.batch.running); $("#btnStop").disabled = true;
   status("Hazır");
+  renderSelBar();
 }
 async function stopInversion() { if (S.job && S.running) { await api(`/api/job/${S.job}/cancel`, {}); log("Durdurma istendi…", "w"); } }
 
@@ -1139,12 +1266,36 @@ function redraw() { clearTimeout(rT); rT = setTimeout(drawAll, 60); }
 
 // ============================================================ başlat
 function bind() {
-  $("#fileList").addEventListener("click", (e) => { const r = e.target.closest(".fr"); if (!r) return; setCur(+r.dataset.i); $("#fileList").focus(); });
-  $("#fileList").addEventListener("dblclick", (e) => { const r = e.target.closest(".fr"); if (r) openEntry(+r.dataset.i); });
-  // tek tıkla dosya aç (dosya gezgini tarzı: seçince önizle)
-  $("#fileList").addEventListener("click", (e) => { const r = e.target.closest(".fr.file"); if (r) openEntry(+r.dataset.i); });
+  // Ctrl+tık: seçime ekle/çıkar · Shift+tık: aralık seç · düz tık: dosyayı aç (seçimi temizler)
+  $("#fileList").addEventListener("mousedown", (e) => { if (e.shiftKey || e.ctrlKey || e.metaKey) e.preventDefault(); });  // metin seçimi olmasın
+  $("#fileList").addEventListener("click", (e) => {
+    const r = e.target.closest(".fr"); if (!r) return;
+    const i = +r.dataset.i;
+    $("#fileList").focus();
+    if (selectClick(i, e)) return;
+    setCur(i);
+    if (S.entries[i] && S.entries[i].type === "file") {
+      S.anchor = i;
+      if (S.sel.size) clearSelection();
+      openEntry(i);   // tek tıkla dosya aç (dosya gezgini tarzı: seçince önizle)
+    }
+  });
+  $("#fileList").addEventListener("dblclick", (e) => { const r = e.target.closest(".fr"); if (r && !r.classList.contains("file")) openEntry(+r.dataset.i); });
   $("#fileList").addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown") { setCur(S.cur + 1); e.preventDefault(); }
+    const extend = (j) => {   // Shift+ok: seçimi genişlet
+      if (S.anchor < 0) S.anchor = S.cur;
+      setCur(j); S.sel.clear();
+      for (let k = Math.min(S.anchor, S.cur); k <= Math.max(S.anchor, S.cur); k++) if (S.entries[k].type === "file") S.sel.add(S.entries[k].path);
+      renderList();
+    };
+    if (e.ctrlKey && e.key.toLowerCase() === "a") { selectAllFiles(); e.preventDefault(); }
+    else if (e.shiftKey && (e.key === "ArrowDown" || e.key === "ArrowUp")) { extend(S.cur + (e.key === "ArrowDown" ? 1 : -1)); e.preventDefault(); }
+    else if (e.key === " ") {   // Boşluk: imleçteki dosyayı seçime ekle/çıkar
+      const en = S.entries[S.cur];
+      if (en && en.type === "file") { if (S.sel.has(en.path)) S.sel.delete(en.path); else S.sel.add(en.path); S.anchor = S.cur; renderList(); }
+      e.preventDefault();
+    }
+    else if (e.key === "ArrowDown") { setCur(S.cur + 1); e.preventDefault(); }
     else if (e.key === "ArrowUp") { setCur(S.cur - 1); e.preventDefault(); }
     else if (e.key === "PageDown") { setCur(S.cur + 15); e.preventDefault(); }
     else if (e.key === "PageUp") { setCur(S.cur - 15); e.preventDefault(); }
@@ -1164,7 +1315,10 @@ function bind() {
   $("#filter").addEventListener("keydown", (e) => { if (e.key === "ArrowDown" || e.key === "Enter") { $("#fileList").focus(); if (e.key === "Enter") openEntry(S.cur); e.preventDefault(); } });
 
   $("#btnRun").onclick = runInversion;
-  $("#btnStop").onclick = stopInversion;
+  $("#btnStop").onclick = () => { if (S.batch && S.batch.running) stopBatch(); else stopInversion(); };
+  $("#btnBatch").onclick = runBatch;
+  $("#btnBatchStop").onclick = stopBatch;
+  $("#btnSelClear").onclick = clearSelection;
   $("#btnEdit").onclick = () => { S.editing = !S.editing; $("#btnEdit").classList.toggle("on", S.editing); document.body.classList.toggle("editing", S.editing); };
   $("#btnTrim").onclick = trimBad;
   $("#btnResetMask").onclick = () => { S.mask.clear(); updateMaskButtons(); drawAll(); };
@@ -1205,7 +1359,11 @@ function bind() {
   document.addEventListener("keydown", (e) => {
     const typing = ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) && document.activeElement.type !== "range" && document.activeElement.type !== "checkbox" && document.activeElement.type !== "radio";
     if (e.key === "F5" || (e.ctrlKey && e.key === "Enter")) { e.preventDefault(); runInversion(); return; }
-    if (e.key === "Escape") { $("#help").hidden = true; stopInversion(); return; }
+    if (e.key === "Escape") {
+      $("#help").hidden = true;
+      if (S.batch && S.batch.running) stopBatch(); else if (S.running) stopInversion(); else if (S.sel.size) clearSelection();
+      return;
+    }
     if (e.ctrlKey && e.key.toLowerCase() === "o") { e.preventDefault(); pickWorkDir(); return; }
     if (e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("#filter").focus(); $("#filter").select(); return; }
     if (typing) return;

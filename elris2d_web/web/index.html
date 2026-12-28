@@ -60,7 +60,19 @@
         <input id="filter" placeholder="Filtrele…  (Ctrl+F)" spellcheck="false">
       </div>
       <div id="recent" class="recent"></div>
-      <div id="fileList" tabindex="0"></div>
+      <div id="fileList" tabindex="0" title="Ctrl+tık: seçime ekle · Shift+tık: aralık seç · Ctrl+A: tümünü seç · Boşluk: imleçtekini seç"></div>
+      <div id="selBar" class="sel-bar" hidden>
+        <div class="sel-row">
+          <span id="selInfo"></span>
+          <span class="spacer"></span>
+          <button id="btnSelClear" class="mini-btn" title="Seçimi temizle (Esc)">✕</button>
+        </div>
+        <div class="sel-row">
+          <button id="btnBatch" class="primary" title="Seçili dosyaların hepsini şu anki ayarlarla sırayla çöz. Her dosyanın kendi ayıklanmış verileri kullanılır; sonuçlar dosyaların yanına kaydedilir.">▶ Seçilenleri çöz</button>
+          <button id="btnBatchStop" title="Toplu ters çözümü durdur (Esc)" hidden>■ Durdur</button>
+        </div>
+        <div class="sel-prog"><div id="selProg"></div></div>
+      </div>
       <div class="ex-foot" id="exFoot"></div>
     </aside>
     <div class="splitter" id="splitL"></div>
@@ -258,6 +270,8 @@
         <tr><td>Enter</td><td>Dosyayı aç / klasöre gir</td></tr>
         <tr><td>Backspace</td><td>Üst klasör</td></tr>
         <tr><td>Ctrl+F</td><td>Filtre</td></tr>
+        <tr><td>Ctrl+tık / Shift+tık</td><td>Dosyaları çoklu seç (toplu ters çözüm)</td></tr>
+        <tr><td>Ctrl+A / Boşluk / Shift+↑↓</td><td>Listede tümünü seç / imleçtekini seç / seçimi genişlet</td></tr>
         <tr><td>F5 · Ctrl+Enter</td><td>Ters çözümü başlat</td></tr>
         <tr><td>Esc</td><td>Durdur / kapat</td></tr>
         <tr><td>E</td><td>Veri ayıklama modu</td></tr>
