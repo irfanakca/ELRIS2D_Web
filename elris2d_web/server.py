@@ -20,7 +20,7 @@ import numpy as np
 from flask import Flask, jsonify, request, send_from_directory, Response
 from scipy.interpolate import griddata
 
-from . import __version__
+from . import __version__, __date__
 from .core.datfile import read_dat, median_depth, ARRAY_NAMES
 from .core.inversion import Inversion, InvOptions
 
@@ -368,8 +368,27 @@ def static_files(p):
 def about():
     import platform
     import scipy
-    return jsonify({"version": __version__, "python": platform.python_version(),
+    return jsonify({"app": "ELRIS2D_Web", "version": __version__, "date": __date__, "python": platform.python_version(),
                     "numpy": np.__version__, "scipy": scipy.__version__})
+
+
+_DONE = ("bitti", "iptal", "hata")
+
+
+@app.post("/api/quit")
+def quit_app():
+    """Programı kapatır (exe'de terminal penceresi yoktur). Süren ters çözüm varken ``force`` ister.
+    JSON gövdesi zorunlu: başka bir web sitesi bu isteği tarayıcı üzerinden gönderemez."""
+    js = request.get_json()
+    busy = sum(j["status"] not in _DONE for j in list(JOBS.values()))
+    if busy and not js.get("force"):
+        return jsonify({"error": f"{busy} ters çözüm sürüyor", "busy": busy}), 409
+    threading.Timer(0.4, _exit).start()        # yanıt tarayıcıya ulaşsın
+    return jsonify({"ok": True})
+
+
+def _exit():
+    os._exit(0)
 
 
 @app.get("/api/drives")
@@ -961,23 +980,71 @@ def geo_export(vid):
                     headers={"Content-Disposition": "attachment; filename=elris2d_hacim.csv"})
 
 
-def main(argv: list[str] | None = None) -> None:
+def _listening(port: int) -> bool:
+    import socket
+    with socket.socket() as s:
+        s.settimeout(1.0)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+
+def _same_app(port: int) -> bool:
+    """Bu portta programın aynı sürümü mü çalışıyor?"""
+    import json
+    import urllib.request
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{port}/api/about", timeout=3) as r:
+            d = json.load(r)
+        return d.get("app") == "ELRIS2D_Web" and d.get("version") == __version__
+    except Exception:
+        return False
+
+
+def _pick_port(port: int | None) -> tuple[int, bool]:
+    """(port, zaten açık mı). Port verilmemişse ve 8765 başka bir programdaysa (ya da eski sürümdeyse)
+    8770–8789 arasından boş olan seçilir."""
+    first = port or int(os.environ.get("PORT", 8765))
+    for p in [first] if port else [first, *range(8770, 8790)]:
+        if not _listening(p):
+            return p, False
+        if _same_app(p):
+            return p, True
+    raise SystemExit(f"Port {first} başka bir program tarafından kullanılıyor; --port ile başka bir port seçin.")
+
+
+def main(argv: list[str] | None = None, on_ready=None) -> None:
+    """``on_ready``: sunucu istek almaya hazır olunca bir kez çağrılır (exe başlatıcısı kullanır)."""
     import argparse
     global DEFAULT_DIR
     ap = argparse.ArgumentParser(prog="elris2d-web", description="ELRIS2D_Web – 2B özdirenç/IP ters çözüm arayüzü")
-    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)), help="sunucu portu (8765)")
+    ap.add_argument("--port", type=int, help="sunucu portu (8765)")
     ap.add_argument("--dir", help="dosya gezgininin ilk açılacağı klasör")
     ap.add_argument("--no-browser", action="store_true", help="tarayıcıyı otomatik açma")
     ap.add_argument("--version", action="version", version=f"ELRIS2D_Web {__version__}")
     a = ap.parse_args(argv)
     if a.dir:
         DEFAULT_DIR = os.path.abspath(a.dir)
-    url = f"http://127.0.0.1:{a.port}"
+    port, running = _pick_port(a.port)
+    url = f"http://127.0.0.1:{port}"
+    if running:                            # ikinci sunucu açma: çalışan programın sayfasını göster
+        print(f"ELRIS2D_Web zaten çalışıyor: {url}")
+        if not a.no_browser:
+            webbrowser.open(url)
+        return
     print(f"ELRIS2D_Web {__version__} arayüzü: {url}   (kapatmak için Ctrl+C)")
-    if not a.no_browser:
-        threading.Timer(1.0, lambda: webbrowser.open(url)).start()
+
+    def ready():
+        for _ in range(300):
+            if _listening(port):
+                break
+            time.sleep(0.1)
+        if not a.no_browser:
+            webbrowser.open(url)
+        if on_ready:
+            on_ready()
+    threading.Thread(target=ready, daemon=True).start()
     # yalnızca yerel bilgisayardan erişilir (127.0.0.1)
-    app.run(host="127.0.0.1", port=a.port, debug=False, threaded=True)
+    app.run(host="127.0.0.1", port=port, debug=False, threaded=True)
 
 
 if __name__ == "__main__":
