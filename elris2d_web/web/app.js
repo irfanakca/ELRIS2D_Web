@@ -1066,7 +1066,8 @@ async function drawModel(seq, vo, sc, mtype) {
   for (let i = N; i >= 0; i--) { const z = zb * i / N, x = xl(z); clip.push([x, top(x) + sgn * z]); }
   paint(F, fn, sc, alphaFn, clip);
   if (m.lut && vo.mview === "blocks") drawCellEdges(F, m, clip, tf ? (x, z) => tf(x) - z : (x, z) => z);
-  if (vo.contours) drawContours(F, fn, sc, clip, vo);
+  // bloklar / hücreler görünümünde model kesitine kontur çizilmez (veri kesitlerinde çizilmeye devam eder)
+  if (vo.contours && vo.mview !== "blocks") drawContours(F, fn, sc, clip, vo);
   axes(F, tf ? "Kot (m)" : "Derinlik (m)");
   drawColorbar(F, sc, cbTitle(sc, false));
   if (vo.elec) drawElectrodes(F, d.electrodes, 0, tf || null);
