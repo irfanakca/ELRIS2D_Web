@@ -389,6 +389,14 @@ def drives():
 def pickdir():
     """Windows'un yerel klasör seçme penceresini açar (sunucu yerelde çalışır)."""
     start = (request.json or {}).get("start") or DEFAULT_DIR
+    result = _native_dialog("askdirectory", start, title="Çalışma klasörünü seçin")
+    if "error" in result:
+        return jsonify({"error": "Klasör penceresi açılamadı: " + result["error"]}), 500
+    return jsonify({"path": result.get("path")})
+
+
+def _native_dialog(kind: str, start: str, **kw) -> dict:
+    """tkinter dosya/klasör penceresi (``filedialog.<kind>``): {"path": … ya da None} | {"error": …}."""
     result = {}
 
     def run():
@@ -398,8 +406,7 @@ def pickdir():
             root = tk.Tk()
             root.withdraw()
             root.attributes("-topmost", True)
-            p = filedialog.askdirectory(initialdir=start if os.path.isdir(start) else None,
-                                        title="Çalışma klasörünü seçin", parent=root)
+            p = getattr(filedialog, kind)(initialdir=start if os.path.isdir(start) else None, parent=root, **kw)
             root.destroy()
             result["path"] = os.path.normpath(p) if p else None
         except Exception as e:  # tkinter yoksa
@@ -408,9 +415,7 @@ def pickdir():
     t = threading.Thread(target=run, daemon=True)
     t.start()
     t.join()
-    if "error" in result:
-        return jsonify({"error": "Klasör penceresi açılamadı: " + result["error"]}), 500
-    return jsonify({"path": result.get("path")})
+    return result
 
 
 def _natural_key(name: str):
@@ -837,21 +842,84 @@ def geo_volume():
         V = build_volume(lines, depths=depths, step=num("step"), halfwidth=num("halfwidth"))
     except Exception as e:
         return jsonify({"error": str(e), "skipped": skipped}), 400
+    return jsonify({**_register_volume(V, [l.name for l in lines], [l.rms for l in lines]), "skipped": skipped})
+
+
+def _register_volume(V, names, rms) -> dict:
+    """Hacmi belleğe alır ve tarayıcıya gönderilecek içeriği döndürür."""
     vid = uuid.uuid4().hex[:10]
-    VOLS[vid] = {"vol": V, "created": time.time()}
+    VOLS[vid] = {"vol": V, "created": time.time(), "lines": names, "rms": rms}
     for k in sorted(VOLS, key=lambda q: VOLS[q]["created"])[:-6]:   # bellekte son 6 hacim
         VOLS.pop(k, None)
     ox, oy = float(V.x[0]), float(V.y[0])
     fin = V.log10[np.isfinite(V.log10)]
-    return jsonify({
+    return {
         "id": vid, "origin": [ox, oy], "step": float(V.x[1] - V.x[0]) if len(V.x) > 1 else 1.0,
         "nx": len(V.x), "ny": len(V.y), "nz": len(V.z), "depths": V.z.tolist(),
         "halfwidth": V.halfwidth, "data": _b64(V.log10),
         "range": [float(np.percentile(fin, 2)), float(np.percentile(fin, 98))] if fin.size else [0, 3],
         "minmax": [float(fin.min()), float(fin.max())] if fin.size else [0, 3],
         "traces": [{"name": n, "xy": (np.asarray(P) - [ox, oy]).round(3).tolist()} for n, P in V.traces],
-        "rms": [l.rms for l in lines], "skipped": skipped, "lines": [l.name for l in lines],
-    })
+        "rms": rms, "skipped": [], "lines": names,
+    }
+
+
+_VOL_TYPES = [("ELRIS2D hacim dosyası", "*.elris3d"), ("Tüm dosyalar", "*.*")]
+
+
+@app.post("/api/geo/savevol")
+def geo_savevol():
+    """Hacmi .elris3d dosyasına yazar. ``path`` verilmezse kaydetme penceresi açılır."""
+    from .core.geo import save_volume, VOLUME_EXT
+    js = request.json
+    rec = VOLS.get(js.get("id"))
+    if not rec:
+        return jsonify({"error": "hacim bulunamadı; yeniden oluşturun"}), 404
+    path = js.get("path")
+    if not path:
+        r = _native_dialog("asksaveasfilename", js.get("start") or DEFAULT_DIR, title="Hacmi kaydet",
+                           defaultextension=VOLUME_EXT, initialfile=js.get("name") or "hacim" + VOLUME_EXT,
+                           filetypes=_VOL_TYPES[:1])
+        if "error" in r:
+            return jsonify({"error": "Kaydetme penceresi açılamadı: " + r["error"]}), 500
+        path = r.get("path")
+        if not path:
+            return jsonify({"path": None})
+    if not path.lower().endswith(VOLUME_EXT):
+        path += VOLUME_EXT
+        if os.path.exists(path):          # pencere bu adı sormadı: sessizce üzerine yazma
+            return jsonify({"error": f"{os.path.basename(path)} zaten var; adı uzantısıyla birlikte seçin"}), 409
+    view = js.get("view")
+    try:
+        save_volume(path, rec["vol"], {"program": f"ELRIS2D_Web {__version__}",
+                                       "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
+                                       "lines": rec["lines"], "rms": rec["rms"],
+                                       "view": view if isinstance(view, dict) else {}})
+    except OSError as e:
+        return jsonify({"error": f"kaydedilemedi: {e}"}), 500
+    return jsonify({"path": path, "size": os.path.getsize(path)})
+
+
+@app.post("/api/geo/openvol")
+def geo_openvol():
+    """Kayıtlı .elris3d hacmini açar (.dat/.loc/sonuç dosyaları gerekmez)."""
+    from .core.geo import load_volume
+    js = request.json
+    path = js.get("path")
+    if not path:
+        r = _native_dialog("askopenfilename", js.get("start") or DEFAULT_DIR, title="Hacim aç", filetypes=_VOL_TYPES)
+        if "error" in r:
+            return jsonify({"error": "Dosya penceresi açılamadı: " + r["error"]}), 500
+        path = r.get("path")
+        if not path:
+            return jsonify({"path": None})
+    try:
+        V, meta = load_volume(path)
+    except (OSError, ValueError) as e:
+        return jsonify({"error": str(e)}), 400
+    names = meta.get("lines") or [n for n, _ in V.traces]
+    return jsonify({**_register_volume(V, names, meta.get("rms") or []),
+                    "path": path, "saved": meta.get("saved"), "view": meta.get("view") or {}})
 
 
 @app.post("/api/geo/iso")
