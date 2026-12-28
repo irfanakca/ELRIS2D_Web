@@ -18,8 +18,10 @@ Gauss-Newton, 2.5D finite-element forward model) with a local browser UI.*
 [**ELRIS2D_Web.exe indir**](https://github.com/irfanakca/ELRIS2D_Web/releases/latest/download/ELRIS2D_Web.exe)
 (tek dosya, ~50 MB · [tüm sürümler](https://github.com/irfanakca/ELRIS2D_Web/releases))
 
-İndirip çift tıklayın; tarayıcıda arayüz açılır. Açılan konsol penceresi kapanınca
-program da kapanır. Exe dijital olarak imzalı olmadığından Windows SmartScreen ilk
+İndirip çift tıklayın; tarayıcıda arayüz açılır. Terminal penceresi açılmaz; programı
+sağ üstteki **⏻ Kapat** düğmesiyle kapatın (yalnız sekmeyi kapatırsanız arka planda çalışmayı sürdürür,
+exe'ye yeniden çift tıklayınca aynı program açılır). Hata kayıtları `ELRIS2D_Web\elris2d_web.log`
+dosyasındadır (kullanıcı klasörünüzde). Exe dijital olarak imzalı olmadığından Windows SmartScreen ilk
 açılışta uyarı verebilir: *Ek bilgi → Yine de çalıştır*.
 
 **pip**
