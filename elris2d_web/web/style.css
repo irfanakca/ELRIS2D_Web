@@ -34,6 +34,8 @@ input:focus, select:focus, button:focus-visible { outline: 1px solid var(--acc);
 .logo { color: var(--acc); }
 .brand { display: flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
 .logo-img { height: 28px; width: auto; display: block; }
+.closed { height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--fg2); }
+.closed h2 { color: var(--fg); margin: 0 0 6px; }
 .about-body { max-width: 460px; }
 .about-head { display: flex; gap: 16px; align-items: center; margin-bottom: 10px; }
 .about-logo { width: 132px; height: auto; flex: none; }

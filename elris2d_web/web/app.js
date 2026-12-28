@@ -56,7 +56,7 @@ function css(name) { return getComputedStyle(document.documentElement).getProper
 async function api(url, body) {
   const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
   const j = await r.json();
-  if (!r.ok) throw new Error(j.error || r.statusText);
+  if (!r.ok) { const e = new Error(j.error || r.statusText); e.data = j; throw e; }
   return j;
 }
 function log(msg, cls = "") {
@@ -232,6 +232,17 @@ function renderSelBar() {
   $("#btnBatch").textContent = `▶ Seçilenleri çöz (${n})`;
 }
 
+// programı kapat: sunucuyu durdurur (exe'de terminal penceresi yok)
+async function quitApp() {
+  try {
+    await api("/api/quit", {});
+  } catch (e) {
+    if (!(e.data && e.data.busy)) { log("Program kapatılamadı: " + e.message, "e"); return; }
+    if (!confirm(`${e.message}. Yine de kapatılsın mı? Bitmemiş sonuçlar kaydedilmez.`)) return;
+    try { await api("/api/quit", { force: true }); } catch (e2) { log("Program kapatılamadı: " + e2.message, "e"); return; }
+  }
+  document.body.innerHTML = '<div class="closed"><h2>ELRIS2D_Web kapandı</h2><p>Bu sekmeyi kapatabilirsiniz. Yeniden açmak için programı tekrar başlatın.</p></div>';
+}
 async function runBatch() {
   if (S.batch && S.batch.running) return;
   if (S.running) { log("Önce çalışan ters çözümü bitirin ya da durdurun.", "w"); return; }
@@ -1376,11 +1387,12 @@ function bind() {
     $("#about").hidden = false;
     const a = await api("/api/about").catch(() => null);
     if (a) {
-      $("#aboutVer").textContent = "Sürüm " + a.version;
+      $("#aboutVer").textContent = "Sürüm " + a.version + (a.date ? " · Son güncelleme: " + a.date.split("-").reverse().join(".") : "");
       $("#aboutEnv").textContent = `Python ${a.python} · NumPy ${a.numpy} · SciPy ${a.scipy}`;
     }
   };
   $("#btnAbout").onclick = openAbout;
+  $("#btnQuit").onclick = quitApp;
   $("#brand").onclick = openAbout;
   // pencerenin dışına tıklayınca kapan
   ["help", "about"].forEach((id) => $("#" + id).addEventListener("click", (e) => { if (e.target.id === id) e.target.hidden = true; }));
