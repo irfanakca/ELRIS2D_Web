@@ -185,3 +185,31 @@ def test_volume_save_and_open(tmp_path):
     bad.write_bytes(b"bu bir hacim degil")
     e = c.post("/api/geo/openvol", json={"path": str(bad)})
     assert e.status_code == 400 and "geçerli" in e.get_json()["error"]
+
+
+def test_quit_and_port_choice(monkeypatch):
+    """Kapat düğmesi: süren iş varken sorar; JSON dışı istek kapatamaz. Dolu portta ikinci sunucu açılmaz."""
+    import threading
+    from werkzeug.serving import make_server
+    from elris2d_web import server
+    done = threading.Event()
+    monkeypatch.setattr(server, "_exit", done.set)
+    monkeypatch.setattr(server, "JOBS", {"a": {"status": "çalışıyor"}, "b": {"status": "bitti"}})
+    c = server.app.test_client()
+    assert c.post("/api/quit", data="{}", content_type="text/plain").status_code == 415
+    r = c.post("/api/quit", json={})
+    assert r.status_code == 409 and r.get_json()["busy"] == 1
+    assert not done.wait(0.6)
+    assert c.post("/api/quit", json={"force": True}).status_code == 200 and done.wait(5)
+    s = make_server("127.0.0.1", 0, server.app, threaded=True)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    try:
+        assert server._pick_port(s.port) == (s.port, True)
+        monkeypatch.setattr(server, "_same_app", lambda p: False)      # başka program
+        with pytest.raises(SystemExit):
+            server._pick_port(s.port)
+        monkeypatch.setenv("PORT", str(s.port))
+        p, running = server._pick_port(None)
+        assert p != s.port and not running
+    finally:
+        s.shutdown()
