@@ -54,7 +54,7 @@ function css(name) { return getComputedStyle(document.documentElement).getProper
 
 // ============================================================ yardımcılar
 async function api(url, body) {
-  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Lang": LANG }, body: JSON.stringify(body) } : { headers: { "X-Lang": LANG } });
   const j = await r.json();
   if (!r.ok) { const e = new Error(j.error || r.statusText); e.data = j; throw e; }
   return j;
@@ -63,7 +63,7 @@ function log(msg, cls = "") {
   const el = $("#log");
   const d = document.createElement("div");
   if (cls) d.className = cls;
-  d.textContent = new Date().toLocaleTimeString("tr-TR") + "  " + msg;
+  d.textContent = new Date().toLocaleTimeString(LANG === "en" ? "en-GB" : "tr-TR") + "  " + msg;
   el.appendChild(d);
   el.scrollTop = el.scrollHeight;
 }
@@ -110,16 +110,16 @@ async function initExplorer() {
 function workDir() { return LS.get("workdir", S.defaultDir); }
 function showWorkDir() {
   const w = workDir() || "";
-  $("#workdir").textContent = w; $("#workdirRow").title = "Çalışma klasörü: " + w + "\n⌂ buraya döner. 📂 Gözat ile seçin ya da şu anki klasörü ★ ile ayarlayın.";
+  $("#workdir").textContent = w; $("#workdirRow").title = T("Çalışma klasörü: ") + w + T("\n⌂ buraya döner. 📂 Gözat ile seçin ya da şu anki klasörü ★ ile ayarlayın.");
 }
 function setWorkDir(p) { LS.set("workdir", p); showWorkDir(); }
 async function pickWorkDir() {
-  status("Klasör seçme penceresi açık…");
+  status(T("Klasör seçme penceresi açık…"));
   try {
     const r = await api("/api/pickdir", { start: S.dir || workDir() });
-    if (r.path) { setWorkDir(r.path); await browse(r.path); log("Çalışma klasörü: " + r.path, "o"); }
+    if (r.path) { setWorkDir(r.path); await browse(r.path); log(T("Çalışma klasörü: ") + r.path, "o"); }
   } catch (e) { log(e.message, "e"); }
-  status("Hazır");
+  status(T("Hazır"));
 }
 
 async function browse(path, selectName) {
@@ -139,9 +139,9 @@ async function browse(path, selectName) {
   ];
   applyFilter(selectName);
   const hid = res.hidden || [];
-  $("#exFoot").textContent = `${res.dirs.length} klasör · ${res.files.length} veri dosyası` +
-    (hid.length ? ` · ${hid.length} veri olmayan .dat gizli` : "");
-  $("#exFoot").title = hid.length ? "RES2DINV veri dosyası olmadığı için listelenmeyen .dat dosyaları (model çıktısı, 3B veri vb.):\n" + hid.join("\n") : "";
+  $("#exFoot").textContent = T`${res.dirs.length} klasör · ${res.files.length} veri dosyası` +
+    (hid.length ? T` · ${hid.length} veri olmayan .dat gizli` : "");
+  $("#exFoot").title = hid.length ? T("RES2DINV veri dosyası olmadığı için listelenmeyen .dat dosyaları (model çıktısı, 3B veri vb.):\n") + hid.join("\n") : "";
 }
 
 function applyFilter(selectName) {
@@ -171,7 +171,7 @@ function renderList() {
       e.type === "file" && S.sel.has(e.path) ? "sel" : ""].join(" ");
     if (e.type !== "file")
       return `<div class="${cls}" data-i="${i}"><span class="ic">${e.type === "up" ? "↰" : "▸"}</span><span class="nm">${e.name}</span><span></span></div>`;
-    const sub = [e.array, e.n ? e.n + " veri" : "", fmtSize(e.size)].filter(Boolean).join(" · ");
+    const sub = [e.array, e.n ? e.n + T(" veri") : "", fmtSize(e.size)].filter(Boolean).join(" · ");
     return `<div class="${cls}" data-i="${i}" title="${(e.title || "").replace(/"/g, "&quot;")}"><span class="ic">${ERT_ICON}</span><span class="nm">${e.name}</span>` +
       `<span class="bdg">${rowBadge(e)}</span><div class="sub">${sub}</div></div>`;
   }).join("");
@@ -181,13 +181,13 @@ function renderList() {
 function rowBadge(e) {
   const b = S.batch && S.batch.items.get(e.path);
   if (b) {
-    if (b.state === "wait") return '<span class="badge bq" title="Toplu ters çözüm sırasında bekliyor">⏳ sırada</span>';
-    if (b.state === "run") return `<span class="badge brun" title="Ters çözüm çalışıyor">⟳ ${b.it ? "it " + b.it : "kuruluyor"}</span>`;
-    if (b.state === "done") return `<span class="badge res" title="Toplu ters çözüm tamamlandı, sonuç kaydedildi">✓ ${b.rms != null ? b.rms.toFixed(2) + " %" : "sonuç"}</span>`;
-    if (b.state === "error") return `<span class="badge berr" title="${(b.error || "").replace(/"/g, "&quot;")}">✗ hata</span>`;
-    if (b.state === "skip" && !e.has_result) return '<span class="badge bq" title="Toplu ters çözüm durduruldu">– atlandı</span>';
+    if (b.state === "wait") return T('<span class="badge bq" title="Toplu ters çözüm sırasında bekliyor">⏳ sırada</span>');
+    if (b.state === "run") return T`<span class="badge brun" title="Ters çözüm çalışıyor">⟳ ${b.it ? "it " + b.it : T("kuruluyor")}</span>`;
+    if (b.state === "done") return T`<span class="badge res" title="Toplu ters çözüm tamamlandı, sonuç kaydedildi">✓ ${b.rms != null ? b.rms.toFixed(2) + " %" : T("sonuç")}</span>`;
+    if (b.state === "error") return T`<span class="badge berr" title="${(b.error || "").replace(/"/g, "&quot;")}">✗ hata</span>`;
+    if (b.state === "skip" && !e.has_result) return T('<span class="badge bq" title="Toplu ters çözüm durduruldu">– atlandı</span>');
   }
-  return e.has_result ? '<span class="badge res" title="Kayıtlı ters çözüm sonucu var">✓ sonuç</span>' : "";
+  return e.has_result ? T('<span class="badge res" title="Kayıtlı ters çözüm sonucu var">✓ sonuç</span>') : "";
 }
 function updateRowBadge(path) {
   const i = S.entries.findIndex((e) => e.path === path); if (i < 0) return;
@@ -218,34 +218,41 @@ function renderSelBar() {
   if (b && b.running) {
     const n = b.order.length, done = b.order.filter((p) => ["done", "error", "skip"].includes(b.items.get(p).state)).length;
     bar.hidden = false;
-    $("#selInfo").textContent = `Toplu ters çözüm: ${done}/${n}`;
+    $("#selInfo").textContent = T`Toplu ters çözüm: ${done}/${n}`;
     $("#selProg").style.width = (done / n * 100) + "%";
     $("#btnBatch").hidden = true; $("#btnBatchStop").hidden = false; $("#btnSelClear").hidden = true;
     return;
   }
   const n = S.sel.size;
   bar.hidden = n < 1;
-  $("#selInfo").textContent = `${n} dosya seçili`;
+  $("#selInfo").textContent = T`${n} dosya seçili`;
   $("#selProg").style.width = "0";
   $("#btnBatch").hidden = false; $("#btnBatchStop").hidden = true; $("#btnSelClear").hidden = false;
   $("#btnBatch").disabled = n < 1 || !!S.running;
-  $("#btnBatch").textContent = `▶ Seçilenleri çöz (${n})`;
+  $("#btnBatch").textContent = T`▶ Seçilenleri çöz (${n})`;
 }
 
+// arayüz dilini değiştir: sayfa yenilenir, açık dosya yeniden açılır
+function switchLang() {
+  if (S.running || (S.batch && S.batch.running)) { log(T("Önce çalışan ters çözümün bitmesini bekleyin ya da durdurun; dil ondan sonra değiştirilebilir."), "w"); return; }
+  LS.set("lang", LANG === "en" ? "tr" : "en");
+  if (S.loadedPath) sessionStorage.setItem("elris2d.reopen", S.loadedPath);
+  location.reload();
+}
 // programı kapat: sunucuyu durdurur (exe'de terminal penceresi yok)
 async function quitApp() {
   try {
     await api("/api/quit", {});
   } catch (e) {
-    if (!(e.data && e.data.busy)) { log("Program kapatılamadı: " + e.message, "e"); return; }
-    if (!confirm(`${e.message}. Yine de kapatılsın mı? Bitmemiş sonuçlar kaydedilmez.`)) return;
-    try { await api("/api/quit", { force: true }); } catch (e2) { log("Program kapatılamadı: " + e2.message, "e"); return; }
+    if (!(e.data && e.data.busy)) { log(T("Program kapatılamadı: ") + e.message, "e"); return; }
+    if (!confirm(T`${e.message}. Yine de kapatılsın mı? Bitmemiş sonuçlar kaydedilmez.`)) return;
+    try { await api("/api/quit", { force: true }); } catch (e2) { log(T("Program kapatılamadı: ") + e2.message, "e"); return; }
   }
-  document.body.innerHTML = '<div class="closed"><h2>ELRIS2D_Web kapandı</h2><p>Bu sekmeyi kapatabilirsiniz. Yeniden açmak için programı tekrar başlatın.</p></div>';
+  document.body.innerHTML = T('<div class="closed"><h2>ELRIS2D_Web kapandı</h2><p>Bu sekmeyi kapatabilirsiniz. Yeniden açmak için programı tekrar başlatın.</p></div>');
 }
 async function runBatch() {
   if (S.batch && S.batch.running) return;
-  if (S.running) { log("Önce çalışan ters çözümü bitirin ya da durdurun.", "w"); return; }
+  if (S.running) { log(T("Önce çalışan ters çözümü bitirin ya da durdurun."), "w"); return; }
   // listedeki sırayla (ekranda görünen sıra)
   const order = S.allEntries.filter((e) => e.type === "file" && S.sel.has(e.path)).map((e) => e.path);
   if (!order.length) return;
@@ -257,14 +264,14 @@ async function runBatch() {
   $("#btnRun").disabled = true; $("#btnStop").disabled = false;
   renderList();
   const name = (p) => p.split(/[\\/]/).pop();
-  log(`Toplu ters çözüm başladı: ${order.length} dosya, aynı ayarlar (${opts.cell_kind || "rect"}, ` +
-    `${opts.constraint === "model" ? "pürüzsüz model" : "klasik"}, ${opts.data_norm}/${opts.model_norm}, en çok ${opts.max_iter} iterasyon)`, "o");
+  log(T`Toplu ters çözüm başladı: ${order.length} dosya, aynı ayarlar (${opts.cell_kind || "rect"}, ` +
+    T`${opts.constraint === "model" ? T("pürüzsüz model") : T("klasik")}, ${opts.data_norm}/${opts.model_norm}, en çok ${opts.max_iter} iterasyon)`, "o");
   for (const p of order) {
     const it = S.batch.items.get(p);
     if (S.batch.stop) { it.state = "skip"; updateRowBadge(p); continue; }
     it.state = "run"; updateRowBadge(p); renderSelBar();
     const mask = LS.get("mask:" + p, []);
-    status(`Toplu: ${name(p)}`);
+    status(T`Toplu: ${name(p)}`);
     try {
       const r = await api("/api/invert", { path: p, options: opts, mask });
       S.batch.job = r.job; it.job = r.job;
@@ -280,7 +287,7 @@ async function runBatch() {
         }
         const itn = Math.max(0, q.n_hist - 1);
         if (itn !== it.it) { it.it = itn; updateRowBadge(p); }
-        if (q.status === "hata") throw new Error(q.error || "bilinmeyen hata");
+        if (q.status === "hata") throw new Error(q.error || T("bilinmeyen hata"));
         if (q.status === "bitti" || q.status === "iptal") {
           it.rms = q.rms; it.rms0 = q.rms0; it.iters = itn;
           it.state = q.status === "iptal" ? "skip" : "done";
@@ -289,32 +296,32 @@ async function runBatch() {
       }
       if (it.state === "done") {
         const fe = S.allEntries.find((e) => e.path === p); if (fe) fe.has_result = true;
-        log(`  ${name(p)}: ${it.iters} iterasyon, RMS ${it.rms0 != null ? it.rms0.toFixed(2) : "?"} → ${it.rms != null ? it.rms.toFixed(2) : "?"} %` + (mask.length ? ` (${mask.length} veri çıkarıldı)` : ""), "o");
+        log(T`  ${name(p)}: ${it.iters} iterasyon, RMS ${it.rms0 != null ? it.rms0.toFixed(2) : "?"} → ${it.rms != null ? it.rms.toFixed(2) : "?"} %` + (mask.length ? T` (${mask.length} veri çıkarıldı)` : ""), "o");
         if (p === S.loadedPath && !S.running) { await restoreSaved({ job: r.job, mask }); drawAll(); }
-      } else log(`  ${name(p)}: durduruldu`, "w");
+      } else log(T`  ${name(p)}: durduruldu`, "w");
     } catch (e) {
       it.state = "error"; it.error = e.message;
-      log(`  ${name(p)}: HATA – ${e.message}`, "e");
+      log(T`  ${name(p)}: HATA – ${e.message}`, "e");
     }
     updateRowBadge(p); renderSelBar();
   }
   const b = S.batch, items = [...b.items.values()];
   const ok = items.filter((x) => x.state === "done"), bad = items.filter((x) => x.state === "error").length;
   const rms = ok.map((x) => x.rms).filter((v) => v != null);
-  log(`Toplu ters çözüm ${b.stop ? "durduruldu" : "bitti"}: ${ok.length}/${b.order.length} tamamlandı` + (bad ? `, ${bad} hata` : "") +
+  log(T`Toplu ters çözüm ${b.stop ? T("durduruldu") : T("bitti")}: ${ok.length}/${b.order.length} tamamlandı` + (bad ? T`, ${bad} hata` : "") +
     (rms.length ? `, RMS ${Math.min(...rms).toFixed(2)}–${Math.max(...rms).toFixed(2)} %` : "") +
-    `, toplam ${((performance.now() - b.t0) / 1000).toFixed(1)} s.` +
-    (ok.length ? " Sonuçlar her dosyanın yanına kaydedildi; görmek için dosyayı açın." : ""), "o");
+    T`, toplam ${((performance.now() - b.t0) / 1000).toFixed(1)} s.` +
+    (ok.length ? T(" Sonuçlar her dosyanın yanına kaydedildi; görmek için dosyayı açın.") : ""), "o");
   b.running = false; b.job = null;
   $("#btnRun").disabled = !S.data; $("#btnStop").disabled = !S.running;
-  status("Hazır");
+  status(T("Hazır"));
   renderSelBar();
 }
 async function stopBatch() {
   const b = S.batch; if (!b || !b.running) return;
   b.stop = true;
   if (b.job) { try { await api(`/api/job/${b.job}/cancel`, {}); } catch { /* iş bitmiş olabilir */ } }
-  log("Toplu ters çözüm durduruluyor…", "w");
+  log(T("Toplu ters çözüm durduruluyor…"), "w");
 }
 function scrollCurIntoView() {
   const c = $("#fileList .fr.cur"); if (c) c.scrollIntoView({ block: "nearest" });
@@ -342,11 +349,11 @@ function renderRecent() {
 
 // ============================================================ veri yükle
 async function loadFile(path) {
-  if (S.job && S.running) { log("Önce çalışan ters çözümü durdurun.", "w"); return; }
-  status("Yükleniyor…");
+  if (S.job && S.running) { log(T("Önce çalışan ters çözümü durdurun."), "w"); return; }
+  status(T("Yükleniyor…"));
   let d;
   try { d = await api("/api/load", { path }); }
-  catch (e) { log(e.message, "e"); status("Hata"); return; }
+  catch (e) { log(e.message, "e"); status(T("Hata")); return; }
   S.data = d; S.loadedPath = path; S.mask = new Set(LS.get("mask:" + path, []));
   updateDensInfo();
   resetResults();
@@ -356,8 +363,8 @@ async function loadFile(path) {
   renderList();
   $("#fileTitle").textContent = d.name + (d.title ? "  —  " + d.title : "");
   const ex = d.electrodes;
-  $("#fileMeta").textContent = `${d.array} · ${d.n} veri · ${ex.length} elektrot · a=${d.unit} · x: ${fmtNum(ex[0])} … ${fmtNum(ex[ex.length - 1])}` +
-    (d.topo ? " · topografya" : "") + (d.ip ? " · IP" : "");
+  $("#fileMeta").textContent = T`${d.array} · ${d.n} veri · ${ex.length} elektrot · a=${d.unit} · x: ${fmtNum(ex[0])} … ${fmtNum(ex[ex.length - 1])}` +
+    (d.topo ? T(" · topografya") : "") + (d.ip ? " · IP" : "");
   $("#warnings").textContent = (d.warnings || []).join("  ");
   $("#ipToggle").style.display = d.ip ? "" : "none";
   $("#ipModelToggle").style.display = "none";
@@ -365,8 +372,8 @@ async function loadFile(path) {
   document.querySelector('input[name=mtype][value=rho]').checked = true;
   $("#btnRun").disabled = false;
   updateMaskButtons();
-  status("Hazır");
-  log(`${d.name} yüklendi (${d.n} veri, ${d.array})`);
+  status(T("Hazır"));
+  log(T`${d.name} yüklendi (${d.n} veri, ${d.array})`);
   if (d.saved) await restoreSaved(d.saved);
   drawAll();
 }
@@ -374,10 +381,10 @@ async function loadFile(path) {
 async function restoreSaved(sv) {
   let r;
   try { r = await api(`/api/job/${sv.job}?since=0`); }
-  catch (e) { log("Kayıtlı sonuç okunamadı: " + e.message, "w"); return; }
+  catch (e) { log(T("Kayıtlı sonuç okunamadı: ") + e.message, "w"); return; }
   if (!r.model || !r.history || !r.history.length) return;
   if (sv.stale && r.keep && r.keep.length + (sv.mask || []).length !== S.data.n) {
-    log("Kayıtlı sonuç bu dosyanın eski içeriğine ait (veri sayısı farklı), yüklenmedi.", "w"); return;
+    log(T("Kayıtlı sonuç bu dosyanın eski içeriğine ait (veri sayısı farklı), yüklenmedi."), "w"); return;
   }
   S.results.main = newResult("main");
   useResult("main");
@@ -385,15 +392,15 @@ async function restoreSaved(sv) {
   setR("job", sv.job);
   setR("model", prepModel(r.model)); setR("keep", r.keep);
   setR("hist", r.history); setR("sens", r.sens); setR("ip", r.ip);
-  if (r.mesh) $("#stMesh").textContent = `Ağ ${r.mesh.nx}×${r.mesh.nz} (${r.mesh.nodes} düğüm) · ${S.model.nb} blok · ${r.mesh.k} dalga sayısı`;
+  if (r.mesh) $("#stMesh").textContent = T`Ağ ${r.mesh.nx}×${r.mesh.nz} (${r.mesh.nodes} düğüm) · ${S.model.nb} blok · ${r.mesh.k} dalga sayısı`;
   useResult("main");
   $("#stBar").style.width = "100%";
   updateMaskButtons();
   const last = S.hist[S.hist.length - 1];
-  log(`Kayıtlı sonuç yüklendi: ${S.hist.length - 1} iterasyon, RMS ${last.rms != null ? last.rms.toFixed(2) : "?"} %` +
+  log(T`Kayıtlı sonuç yüklendi: ${S.hist.length - 1} iterasyon, RMS ${last.rms != null ? last.rms.toFixed(2) : "?"} %` +
     (sv.saved ? ` (${sv.saved})` : ""), "o");
-  if (S.ip && S.ip.rms != null) log(`IP sonucu: RMS ${S.ip.rms.toFixed(3)} ${S.data.ip_unit || ""}`, "o");
-  if (sv.stale) log("Uyarı: veri dosyası sonuç kaydedildikten sonra değişmiş; ters çözümü yeniden çalıştırın.", "w");
+  if (S.ip && S.ip.rms != null) log(T`IP sonucu: RMS ${S.ip.rms.toFixed(3)} ${S.data.ip_unit || ""}`, "o");
+  if (sv.stale) log(T("Uyarı: veri dosyası sonuç kaydedildikten sonra değişmiş; ters çözümü yeniden çalıştırın."), "w");
 }
 function resetResults() {
   S.results = {}; S.src = null;
@@ -449,8 +456,8 @@ function updateDensInfo() {
     if (seq !== densSeq) return;
     if (r.error) { el.textContent = ""; return; }
     const ratio = r.cells / Math.max(1, r.n);
-    el.textContent = `Bu dosyada: ${r.cells} hücre` + (r.cols ? ` (${r.cols} sütun × ${r.layers} katman)` : ` · ${r.layers} katman`) +
-      ` · ilk katman ${r.t1 < 0.1 ? r.t1.toFixed(3) : r.t1.toFixed(2)} m · ${r.n} veri (hücre/veri ${ratio.toFixed(1)})`;
+    el.textContent = T`Bu dosyada: ${r.cells} hücre` + (r.cols ? T` (${r.cols} sütun × ${r.layers} katman)` : T` · ${r.layers} katman`) +
+      T` · ilk katman ${r.t1 < 0.1 ? r.t1.toFixed(3) : r.t1.toFixed(2)} m · ${r.n} veri (hücre/veri ${ratio.toFixed(1)})`;
   }, 250);
 }
 // yalnız dikdörtgen bloklara özgü ayarlar diğer hücre tiplerinde soluk
@@ -483,7 +490,7 @@ function syncRevBtn() {
   const same = $("#sameScale").checked;
   $("#dataScaleRow").classList.toggle("disabled", same);
   $("#dvmin").disabled = $("#dvmax").disabled = same;
-  $("#modelScaleLbl").textContent = same ? "Ortak ölçek (Ω·m)" : "Model ölçeği (Ω·m)";
+  $("#modelScaleLbl").textContent = same ? T("Ortak ölçek (Ω·m)") : T("Model ölçeği (Ω·m)");
 }
 function saveView() { const v = {}; VIEW_IDS.forEach((id) => { const e = $("#" + id); v[id] = e.type === "checkbox" ? e.checked : e.value; }); LS.set("view", v); }
 function loadView() { const v = LS.get("view", {}); VIEW_IDS.forEach((id) => { if (id in v) { const e = $("#" + id); if (e.type === "checkbox") e.checked = v[id]; else e.value = v[id]; } }); }
@@ -491,7 +498,7 @@ function loadView() { const v = LS.get("view", {}); VIEW_IDS.forEach((id) => { i
 // ============================================================ ters çözüm
 async function runInversion() {
   if (!S.data || S.running) return;
-  if (S.batch && S.batch.running) { log("Toplu ters çözüm çalışıyor; bitmesini bekleyin ya da durdurun.", "w"); return; }
+  if (S.batch && S.batch.running) { log(T("Toplu ters çözüm çalışıyor; bitmesini bekleyin ya da durdurun."), "w"); return; }
   S.results.main = newResult("main");
   useResult("main");
   $("#iterSlider").disabled = true; $("#btnExport").disabled = true; $("#btnTrim").disabled = true;
@@ -500,8 +507,8 @@ async function runInversion() {
   LS.set("opts", opts);
   S.running = true; S.follow = true;
   $("#btnRun").disabled = true; $("#btnStop").disabled = false; renderSelBar();
-  status("Ağ kuruluyor…");
-  log(`Ters çözüm başladı (${S.mask.size ? S.mask.size + " veri çıkarıldı, " : ""}${opts.constraint === "model" ? "pürüzsüz model" : "klasik"}, ${opts.data_norm}/${opts.model_norm}, Jacobian: ${opts.jacobian})`);
+  status(T("Ağ kuruluyor…"));
+  log(T`Ters çözüm başladı (${S.mask.size ? S.mask.size + T(" veri çıkarıldı, ") : ""}${opts.constraint === "model" ? T("pürüzsüz model") : T("klasik")}, ${opts.data_norm}/${opts.model_norm}, Jacobian: ${opts.jacobian})`);
   try {
     const r = await api("/api/invert", { path: S.loadedPath, options: opts, mask: [...S.mask] });
     setR("job", r.job); S.t0 = performance.now();
@@ -515,13 +522,13 @@ async function poll() {
   catch (e) { log(e.message, "e"); finishRun(); return; }
   if (r.model && !S.model) {
     setR("model", prepModel(r.model)); setR("keep", r.keep);
-    if (r.mesh) $("#stMesh").textContent = `Ağ ${r.mesh.nx}×${r.mesh.nz} (${r.mesh.nodes} düğüm) · ${S.model.nb} blok · ${r.mesh.k} dalga sayısı`;
+    if (r.mesh) $("#stMesh").textContent = T`Ağ ${r.mesh.nx}×${r.mesh.nz} (${r.mesh.nodes} düğüm) · ${S.model.nb} blok · ${r.mesh.k} dalga sayısı`;
   }
   if (r.history && r.history.length) {
     for (const h of r.history) {
       S.hist.push(h);
-      log(h.it === 0 ? `Başlangıç RMS = ${h.rms.toFixed(2)} %` :
-        `İterasyon ${h.it}: RMS = ${h.rms.toFixed(2)} %  (λ=${h.lam.toFixed(3)}${h.step < 1 ? ", adım " + h.step.toFixed(2) : ""}, ${h.time.toFixed(2)} s)`);
+      log(h.it === 0 ? T`Başlangıç RMS = ${h.rms.toFixed(2)} %` :
+        T`İterasyon ${h.it}: RMS = ${h.rms.toFixed(2)} %  (λ=${h.lam.toFixed(3)}${h.step < 1 ? T(", adım ") + h.step.toFixed(2) : ""}, ${h.time.toFixed(2)} s)`);
     }
     const sl = $("#iterSlider");
     sl.max = S.hist.length - 1; sl.disabled = false;
@@ -529,19 +536,19 @@ async function poll() {
     sl.value = S.iter;
     const mx = +readOpts().max_iter || 7;
     $("#stBar").style.width = Math.min(100, (S.hist.length - 1) / mx * 100) + "%";
-    status(`Çalışıyor – iterasyon ${S.hist.length - 1}`);
+    status(T`Çalışıyor – iterasyon ${S.hist.length - 1}`);
     drawAll();
   }
-  if (r.status === "hata") { log("HATA: " + r.error, "e"); finishRun(); return; }
+  if (r.status === "hata") { log(T("HATA: ") + r.error, "e"); finishRun(); return; }
   if (r.status === "bitti" || r.status === "iptal") {
     setR("sens", r.sens); setR("ip", r.ip);
     const dt = ((performance.now() - S.t0) / 1000).toFixed(2);
     const last = S.hist[S.hist.length - 1];
-    log(`${r.status === "iptal" ? "Durduruldu" : "Tamamlandı"}: ${S.hist.length - 1} iterasyon, RMS ${last.rms.toFixed(2)} %, toplam ${dt} s`, "o");
-    if (S.ip) { log(`IP ters çözümü: RMS ${S.ip.rms.toFixed(3)} ${S.data.ip_unit}`, "o"); $("#ipModelToggle").style.display = ""; }
+    log(T`${r.status === "iptal" ? T("Durduruldu") : T("Tamamlandı")}: ${S.hist.length - 1} iterasyon, RMS ${last.rms.toFixed(2)} %, toplam ${dt} s`, "o");
+    if (S.ip) { log(T`IP ters çözümü: RMS ${S.ip.rms.toFixed(3)} ${S.data.ip_unit}`, "o"); $("#ipModelToggle").style.display = ""; }
     $("#stBar").style.width = "100%";
     if (r.file) {
-      log("Sonuç kaydedildi: " + r.file);
+      log(T("Sonuç kaydedildi: ") + r.file);
       const fe = (S.allEntries || []).find((e) => e.path === S.loadedPath);
       if (fe && !fe.has_result) { fe.has_result = true; renderList(); }
     }
@@ -557,10 +564,10 @@ async function poll() {
 function finishRun() {
   S.running = false;
   $("#btnRun").disabled = !S.data || !!(S.batch && S.batch.running); $("#btnStop").disabled = true;
-  status("Hazır");
+  status(T("Hazır"));
   renderSelBar();
 }
-async function stopInversion() { if (S.job && S.running) { await api(`/api/job/${S.job}/cancel`, {}); log("Durdurma istendi…", "w"); } }
+async function stopInversion() { if (S.job && S.running) { await api(`/api/job/${S.job}/cancel`, {}); log(T("Durdurma istendi…"), "w"); } }
 
 function prepModel(m) {
   if (m.polys) return prepPolyModel(m);
@@ -607,7 +614,7 @@ function prepPolyModel(m) {
   }
   return { ...m, nb: m.nblocks, nl: m.layer_depths.length, zb, lut, NX, NZ };
 }
-const CELL_NAMES = { voronoi: "Voronoi hücresi", triangle: "üçgen hücre" };
+const CELL_NAMES = { voronoi: T("Voronoi hücresi"), triangle: T("üçgen hücre") };
 
 // (x, derinlik) -> blok; katman kenarlarının dışında en yakın kenar bloğu (model kenarlara uzar)
 function blockAt(m, x, depth) {
@@ -630,21 +637,21 @@ function blockAt(m, x, depth) {
 // ============================================================ veri ayıklama
 function updateMaskButtons() {
   $("#btnResetMask").disabled = $("#btnSaveCopy").disabled = S.mask.size === 0;
-  $("#measInfo").textContent = S.data ? (S.mask.size ? `${S.data.n - S.mask.size}/${S.data.n} veri (${S.mask.size} çıkarıldı)` : `${S.data.n} veri`) : "";
+  $("#measInfo").textContent = S.data ? (S.mask.size ? T`${S.data.n - S.mask.size}/${S.data.n} veri (${S.mask.size} çıkarıldı)` : T`${S.data.n} veri`) : "";
   if (S.loadedPath) LS.set("mask:" + S.loadedPath, [...S.mask]);
 }
 // kalan veriler yeni bir .dat dosyasına (kaydetme penceresini sunucu açar)
 async function saveCopy() {
   const b = $("#btnSaveCopy"); if (!S.data || !S.mask.size) return;
-  const cut = S.mask.size; b.disabled = true; status("Kaydetme penceresi açık…");
+  const cut = S.mask.size; b.disabled = true; status(T("Kaydetme penceresi açık…"));
   try {
     const r = await api("/api/savecopy", { src: S.loadedPath, n: S.data.n, mask: [...S.mask] });
     if (!r.path) return;
     LS.set("mask:" + r.path, []);      // üzerine yazılan eski kopyanın ayıklaması yeni dosyaya uygulanmasın
-    log(`Kopya kaydedildi: ${r.path} (${r.n} veri, ${cut} çıkarıldı)`, "o");
+    log(T`Kopya kaydedildi: ${r.path} (${r.n} veri, ${cut} çıkarıldı)`, "o");
     await browse(S.dir);
-  } catch (e) { log("Kopya: " + e.message, "e"); }
-  finally { status("Hazır"); updateMaskButtons(); }
+  } catch (e) { log(T("Kopya: ") + e.message, "e"); }
+  finally { status(T("Hazır")); updateMaskButtons(); }
 }
 function trimBad() {
   const h = S.hist[S.iter]; if (!h || !S.keep) return;
@@ -654,7 +661,7 @@ function trimBad() {
     if (e > pct) { S.mask.add(di); n++; }
   });
   updateMaskButtons(); drawAll();
-  log(`${n} veri (hata > %${pct}) çıkarıldı. Ters çözümü yeniden çalıştırın (F5).`, n ? "w" : "");
+  log(T`${n} veri (hata > %${pct}) çıkarıldı. Ters çözümü yeniden çalıştırın (F5).`, n ? "w" : "");
 }
 
 // ============================================================ çizim altyapısı
@@ -951,7 +958,7 @@ async function drawMeasured(seq, vo, sc, dtype) {
   const F = frame(cv, xr, [0, zmax], { trueScale: vo.trueScale });
   if (g) paint(F, (x, z) => sampleGrid(g, x, z), sc, null, hullPoly(g));
   if (g && vo.contours) drawContours(F, (x, z) => sampleGrid(g, x, z), sc, hullPoly(g), vo);
-  axes(F, "Yapma derinlik", false);
+  axes(F, T("Yapma derinlik"), false);
   if (g) drawColorbar(F, sc, cbTitle(sc, true));
   if (vo.points) drawPoints(F, d, true);
   if (vo.elec) drawElectrodes(F, d.electrodes, 0);
@@ -989,7 +996,7 @@ async function drawCalc(seq, vo, sc) {
   const xr = dataRange(), zmax = Math.max(...d.depth) * 1.08;
   const F = frame(cv, xr, [0, zmax], { trueScale: vo.trueScale });
   const h = S.hist[S.iter];
-  if (!h || !S.keep) { axes(F, "Yapma derinlik"); $("#calcInfo").textContent = ""; cv._kind = "calc"; return; }
+  if (!h || !S.keep) { axes(F, T("Yapma derinlik")); $("#calcInfo").textContent = ""; cv._kind = "calc"; return; }
   const calc = calcFull(h);
   const misfit = $("#showMisfit").checked;
   const xs = S.keep.map((i) => d.x[i]), zs = S.keep.map((i) => d.depth[i]);
@@ -1005,11 +1012,11 @@ async function drawCalc(seq, vo, sc) {
   if (seq !== drawSeq) return;
   if (g) paint(F, (x, z) => sampleGrid(g, x, z), scale, null, hullPoly(g));
   if (g && vo.contours) drawContours(F, (x, z) => sampleGrid(g, x, z), scale, hullPoly(g), vo);
-  axes(F, "Yapma derinlik");
-  drawColorbar(F, scale, misfit ? "Fark (%)" : cbTitle(scale, true));
+  axes(F, T("Yapma derinlik"));
+  drawColorbar(F, scale, misfit ? T("Fark (%)") : cbTitle(scale, true));
   if (vo.points) drawPoints(F, d, false);
   if (vo.elec) drawElectrodes(F, d.electrodes, 0);
-  $("#calcInfo").textContent = `iterasyon ${h.it} · RMS ${fmtRms(h.rms)}` + (misfit ? ` · renk: % fark (±${scale.L1})` : "");
+  $("#calcInfo").textContent = T`iterasyon ${h.it} · RMS ${fmtRms(h.rms)}` + (misfit ? T` · renk: % fark (±${scale.L1})` : "");
   cv._kind = "calc"; cv._misScale = misfit ? scale : null;
 }
 
@@ -1062,7 +1069,7 @@ async function drawModel(seq, vo, sc, mtype) {
   const m = S.model, h = S.hist[S.iter];
   const { zb, yr, depthOf } = modelYRange(xr);
   const F = frame(cv, xr, yr, { trueScale: vo.trueScale });
-  if (!m || !h) { axes(F, tf ? "Kot (m)" : "Derinlik (m)"); $("#modelInfo").textContent = ""; cv._kind = "model"; cv._depthOf = depthOf; return; }
+  if (!m || !h) { axes(F, tf ? T("Kot (m)") : T("Derinlik (m)")); $("#modelInfo").textContent = ""; cv._kind = "model"; cv._depthOf = depthOf; return; }
   // IP modeli son iterasyonun özdirenç modelinden hesaplanır
   const ipVals = h.ip || (S.ip && S.ip.m);
   const isIP = mtype === "ip" && !!ipVals;
@@ -1095,7 +1102,7 @@ async function drawModel(seq, vo, sc, mtype) {
   if (m.lut && vo.mview === "blocks") drawCellEdges(F, m, clip, tf ? (x, z) => tf(x) - z : (x, z) => z);
   // bloklar / hücreler görünümünde model kesitine kontur çizilmez (veri kesitlerinde çizilmeye devam eder)
   if (vo.contours && vo.mview !== "blocks") drawContours(F, fn, sc, clip, vo);
-  axes(F, tf ? "Kot (m)" : "Derinlik (m)");
+  axes(F, tf ? T("Kot (m)") : T("Derinlik (m)"));
   drawColorbar(F, sc, cbTitle(sc, false));
   if (vo.elec) drawElectrodes(F, d.electrodes, 0, tf || null);
   if (tf) { // yüzey çizgisi
@@ -1105,7 +1112,7 @@ async function drawModel(seq, vo, sc, mtype) {
   }
   $("#iterLabel").textContent = `${h.it} / ${S.hist[S.hist.length - 1].it}`;
   $("#modelInfo").textContent = (isIP ? `IP` + (S.ip && isFinite(S.ip.rms) ? ` · RMS ${S.ip.rms.toFixed(3)}` : "")
-    : `iterasyon ${h.it} · RMS ${fmtRms(h.rms)} · ` + (m.lut ? `${m.nb} ${CELL_NAMES[m.kind] || "hücre"}` : `${m.nb} blok · ${m.nl} katman`));
+    : T`iterasyon ${h.it} · RMS ${fmtRms(h.rms)} · ` + (m.lut ? `${m.nb} ${CELL_NAMES[m.kind] || T("hücre")}` : T`${m.nb} blok · ${m.nl} katman`));
   cv._kind = "model"; cv._depthOf = depthOf; cv._vals = vals; cv._isIP = isIP;
 }
 
@@ -1150,8 +1157,8 @@ function drawColorbar(F, sc, title) {
   ctx.textAlign = "center"; ctx.fillStyle = css("--fg2"); ctx.font = "11px Segoe UI";
   ctx.fillText(title, 0, 0, y1 - y0); ctx.restore();
 }
-const cbTitle = (sc, data) => sc.log ? (data ? "Görünür özdirenç (Ω·m)" : "Özdirenç (Ω·m)")
-  : `${data ? "Görünür y" : "Y"}üklenebilirlik (${S.data.ip_unit || ""})`;
+const cbTitle = (sc, data) => sc.log ? (data ? T("Görünür özdirenç (Ω·m)") : T("Özdirenç (Ω·m)"))
+  : (data ? T`Görünür yüklenebilirlik (${S.data.ip_unit || ""})` : T`Yüklenebilirlik (${S.data.ip_unit || ""})`);
 
 function fmtRms(v) { return v === null || v === undefined || !isFinite(v) ? "–" : v.toFixed(2) + " %"; }
 function drawRMS() {
@@ -1196,7 +1203,7 @@ function drawHist() {
   for (const t of niceTicks(-lim, lim, 6)) ctx.fillText(t, pl + (t + lim) / (2 * lim) * (w - pl - pr), h - pb + 4);
   const big = e.filter((v) => Math.abs(v) > thr).length;
   ctx.textAlign = "right"; ctx.fillStyle = css("--fg"); ctx.font = "11px Segoe UI";
-  ctx.fillText(`${big} veri > %${thr}`, w - pr, pt - 4);
+  ctx.fillText(T`${big} veri > %${thr}`, w - pr, pt - 4);
 }
 
 // ============================================================ çapraz grafik (ölçülen – hesaplanan)
@@ -1225,10 +1232,10 @@ function drawCross(cv, big) {
   const { ctx, w, h } = setupCanvas(cv); cv._cross = null;
   const D = crossData();
   const msg = (t) => { ctx.fillStyle = css("--fg3"); ctx.font = "11px Segoe UI"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(t, w / 2, h / 2, w - 10); };
-  if (big) $("#xwInfo").textContent = D && D.pts.length ? `RMS ${D.rms} · R² ${isFinite(D.r2) ? D.r2.toFixed(3) : "–"} · ${D.n} veri` : "";
-  if (!D) { if (S.data) msg("Ters çözümden sonra görünür"); return; }
-  if (D.missing) { msg("IP için hesaplanan veri yok"); return; }
-  if (!D.pts.length) { msg("Gösterilecek veri yok"); return; }
+  if (big) $("#xwInfo").textContent = D && D.pts.length ? T`RMS ${D.rms} · R² ${isFinite(D.r2) ? D.r2.toFixed(3) : "–"} · ${D.n} veri` : "";
+  if (!D) { if (S.data) msg(T("Ters çözümden sonra görünür")); return; }
+  if (D.missing) { msg(T("IP için hesaplanan veri yok")); return; }
+  if (!D.pts.length) { msg(T("Gösterilecek veri yok")); return; }
   const f = D.ip ? (v) => v : Math.log10, g = D.ip ? (v) => v : (v) => Math.pow(10, v);
   let lo = Infinity, hi = -Infinity; D.pts.forEach((p) => { const a = f(p[1]), b = f(p[2]); lo = Math.min(lo, a, b); hi = Math.max(hi, a, b); });
   const m = Math.max((hi - lo) * 0.04, D.ip ? 1e-6 : 0.01); lo -= m; hi += m;
@@ -1247,10 +1254,10 @@ function drawCross(cv, big) {
   ctx.textAlign = "right"; ctx.textBaseline = "middle";
   label(ticks, Y, 13).forEach((v) => ctx.fillText(fmtNum(v), x0 - 5, Y(v)));
   if (big) {
-    const u = D.ip ? `yüklenebilirlik (${S.data.ip_unit || ""})` : "görünür özdirenç (Ω·m)";
+    const u = D.ip ? T`yüklenebilirlik (${S.data.ip_unit || ""})` : T("görünür özdirenç (Ω·m)");
     ctx.fillStyle = css("--fg"); ctx.font = "12px Segoe UI"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-    ctx.fillText("Ölçülen " + u, x0 + pw / 2, y0 + ph + 33);
-    ctx.save(); ctx.translate(x0 - 44, y0 + ph / 2); ctx.rotate(-Math.PI / 2); ctx.fillText("Hesaplanan " + u, 0, 0); ctx.restore();
+    ctx.fillText(T("Ölçülen ") + u, x0 + pw / 2, y0 + ph + 33);
+    ctx.save(); ctx.translate(x0 - 44, y0 + ph / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(T("Hesaplanan ") + u, 0, 0); ctx.restore();
   }
   ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, pw, ph); ctx.clip();
   const thr = +$("#trimPct").value || 20, a = g(lo), b = g(hi);
@@ -1272,8 +1279,8 @@ function drawCross(cv, big) {
   out.forEach((p) => { const x = X(p[1]), y = Y(p[2]), q = r + 0.6; ctx.moveTo(x - q, y - q); ctx.lineTo(x + q, y + q); ctx.moveTo(x + q, y - q); ctx.lineTo(x - q, y + q); });
   ctx.stroke(); ctx.globalAlpha = 1; ctx.restore();
   ctx.strokeStyle = css("--line2"); ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, y0 + 0.5, pw, ph);
-  const lines = big ? [`iterasyon ${D.it}`, D.ip ? "" : `${nbad} veri > %${thr}`, out.length ? `${out.length} çıkarıldı (×)` : ""]
-    : [`R² ${isFinite(D.r2) ? D.r2.toFixed(3) : "–"}`, D.ip ? "" : `${nbad} > %${thr}`];
+  const lines = big ? [T`iterasyon ${D.it}`, D.ip ? "" : T`${nbad} veri > %${thr}`, out.length ? T`${out.length} çıkarıldı (×)` : ""]
+    : [`R² ${isFinite(D.r2) ? D.r2.toFixed(3) : "–"}`, D.ip ? "" : T`${nbad} > %${thr}`];
   ctx.fillStyle = css("--fg"); ctx.font = "11px Segoe UI"; ctx.textAlign = "left"; ctx.textBaseline = "top";
   lines.filter(Boolean).forEach((t, k) => ctx.fillText(t, x0 + 6, y0 + 4 + 14 * k));
   cv._cross = { X, Y, pts: D.pts, x0, y0, pw, ph };
@@ -1302,8 +1309,8 @@ function placeXwin(x, y) {      // pencere ekranın dışında kalmasın, araç 
   w.style.left = Math.max(0, Math.min(innerWidth - w.offsetWidth, x)) + "px"; w.style.top = Math.max($("#toolbar").offsetHeight, Math.min(innerHeight - w.offsetHeight, y)) + "px";
 }
 function updateXhint() {
-  $("#xwHint").textContent = S.editing ? "Ayıklama: tıkla = çıkar / geri al · sürükle = alanı çıkar · Alt+sürükle = geri al"
-    : "Veriyi buradan çıkarmak için ✎ Veri ayıkla'yı açın (E)";
+  $("#xwHint").textContent = S.editing ? T("Ayıklama: tıkla = çıkar / geri al · sürükle = alanı çıkar · Alt+sürükle = geri al")
+    : T("Veriyi buradan çıkarmak için ✎ Veri ayıkla'yı açın (E)");
 }
 function crossNearest(C, px, py, maxd = 12) {
   let best = -1, bd = maxd * maxd;
@@ -1326,14 +1333,14 @@ function markDatum(i, src) {
 }
 function datumText(i) {
   const d = S.data, ab = d.abmn[i].map((v) => (v === null ? "∞" : fmtNum(v))), h = S.hist[S.iter];
-  let t = `A=${ab[0]} B=${ab[1]} M=${ab[2]} N=${ab[3]}\nρa ölçülen = ${fmtNum(d.rho[i])} Ω·m`;
+  let t = T`A=${ab[0]} B=${ab[1]} M=${ab[2]} N=${ab[3]}\nρa ölçülen = ${fmtNum(d.rho[i])} Ω·m`;
   if (d.ip) t += `\nIP = ${fmtNum(d.ip[i])} ${d.ip_unit}`;
   if (h && S.keep) {
     const j = S.keep.indexOf(i);
-    if (j >= 0) t += `\nρa hesaplanan = ${fmtNum(h.calc[j])}  (${((h.calc[j] - d.rho[i]) / d.rho[i] * 100).toFixed(1)} %)`;
-    if (j >= 0 && d.ip && S.ip && S.ip.calc) t += `\nIP hesaplanan = ${fmtNum(S.ip.calc[j])} ${d.ip_unit}`;
+    if (j >= 0) t += T`\nρa hesaplanan = ${fmtNum(h.calc[j])}  (${((h.calc[j] - d.rho[i]) / d.rho[i] * 100).toFixed(1)} %)`;
+    if (j >= 0 && d.ip && S.ip && S.ip.calc) t += T`\nIP hesaplanan = ${fmtNum(S.ip.calc[j])} ${d.ip_unit}`;
   }
-  return t + (S.mask.has(i) ? "\n[çıkarıldı]" : "");
+  return t + (S.mask.has(i) ? T("\n[çıkarıldı]") : "");
 }
 function setupCrossEvents() {
   const tip = $("#tooltip");
@@ -1415,8 +1422,8 @@ function setupPlotEvents() {
         markDatum(i, cv);
       } else if (cv._kind === "model" && S.model) {
         const dz = cv._depthOf(x, y), b = blockAt(S.model, x, dz);
-        txt = `x=${fmtNum(x)}  ${topoFn() ? "kot=" + fmtNum(y) + "  derinlik=" + fmtNum(dz) : "derinlik=" + fmtNum(dz)}`;
-        if (b >= 0 && cv._vals) txt += `\n${cv._isIP ? "m = " + fmtNum(cv._vals[b]) + " " + S.data.ip_unit : "ρ = " + fmtNum(cv._vals[b]) + " Ω·m"}` + (S.sens ? `\nduyarlılık = ${S.sens[b].toFixed(3)}` : "") + `\nblok #${b}`;
+        txt = `x=${fmtNum(x)}  ${topoFn() ? T("kot=") + fmtNum(y) + T("  derinlik=") + fmtNum(dz) : T("derinlik=") + fmtNum(dz)}`;
+        if (b >= 0 && cv._vals) txt += `\n${cv._isIP ? "m = " + fmtNum(cv._vals[b]) + " " + S.data.ip_unit : "ρ = " + fmtNum(cv._vals[b]) + " Ω·m"}` + (S.sens ? T`\nduyarlılık = ${S.sens[b].toFixed(3)}` : "") + T`\nblok #${b}`;
       }
       $("#stCursor").textContent = txt.split("\n")[0];
       tip.textContent = txt; tip.style.display = txt ? "block" : "none";
@@ -1468,23 +1475,23 @@ function setIter(i) {
 // ============================================================ dışa aktarma
 function exportAs(fmt) {
   if (fmt === "png") return S.hist.length && exportPNG();
-  if (!S.job) { log("Önce F5 ile ters çözüm yapın.", "w"); return; }
+  if (!S.job) { log(T("Önce F5 ile ters çözüm yapın."), "w"); return; }
   if (fmt === "save") {
-    api("/api/save", { job: S.job }).then((r) => log("Kaydedildi: " + r.saved.join(", "), "o")).catch((e) => log(e.message, "e"));
+    api("/api/save", { job: S.job }).then((r) => log(T("Kaydedildi: ") + r.saved.join(", "), "o")).catch((e) => log(e.message, "e"));
     return;
   }
-  const a = document.createElement("a"); a.href = `/api/job/${S.job}/export?fmt=${fmt}&it=${S.iter}`; a.click();
+  const a = document.createElement("a"); a.href = `/api/job/${S.job}/export?fmt=${fmt}&it=${S.iter}&lang=${LANG}`; a.click();
 }
 function exportPNG() {
   const cvs = ["#pMeas", "#pCalc", "#pModel"].map((id) => $(id + " canvas"));
-  const titles = ["Ölçülen görünür özdirenç yapma kesiti", "Hesaplanan görünür özdirenç yapma kesiti", "Ters çözüm modeli"];
+  const titles = [T("Ölçülen görünür özdirenç yapma kesiti"), T("Hesaplanan görünür özdirenç yapma kesiti"), T("Ters çözüm modeli")];
   const W = Math.max(...cvs.map((c) => c.width)), dpr = window.devicePixelRatio || 1, th = 22 * dpr;
   const H = cvs.reduce((s, c, i) => s + c.height + (titles[i] ? th : 0), 0) + th;
   const out = document.createElement("canvas"); out.width = W; out.height = H;
   const ctx = out.getContext("2d"); ctx.fillStyle = css("--bg"); ctx.fillRect(0, 0, W, H);
   ctx.fillStyle = css("--fg"); ctx.font = `${13 * dpr}px Segoe UI`; ctx.textBaseline = "middle";
   const h = S.hist[S.iter];
-  ctx.fillText(`${S.data.name} — ${S.data.array} — ELRIS2D_Web — iterasyon ${h.it}, RMS ${fmtRms(h.rms)}`, 10 * dpr, th / 2);
+  ctx.fillText(T`${S.data.name} — ${S.data.array} — ELRIS2D_Web — iterasyon ${h.it}, RMS ${fmtRms(h.rms)}`, 10 * dpr, th / 2);
   let y = th;
   cvs.forEach((c, i) => {
     if (titles[i]) { ctx.fillStyle = css("--fg2"); ctx.font = `${12 * dpr}px Segoe UI`; ctx.fillText(titles[i], PAD.l * dpr, y + th / 2); y += th; }
@@ -1556,7 +1563,7 @@ function bind() {
   $("#btnHome").onclick = () => browse(workDir());
   $("#btnRefresh").onclick = () => browse(S.dir);
   $("#btnBrowseDir").onclick = pickWorkDir;
-  $("#btnSetWork").onclick = () => { setWorkDir(S.dir); log("Çalışma klasörü: " + S.dir, "o"); };
+  $("#btnSetWork").onclick = () => { setWorkDir(S.dir); log(T("Çalışma klasörü: ") + S.dir, "o"); };
   $("#pathInput").addEventListener("keydown", (e) => { if (e.key === "Enter") { browse(e.target.value.trim()); $("#fileList").focus(); } });
   $("#filter").addEventListener("input", () => applyFilter());
   $("#filter").addEventListener("keydown", (e) => { if (e.key === "ArrowDown" || e.key === "Enter") { $("#fileList").focus(); if (e.key === "Enter") openEntry(S.cur); e.preventDefault(); } });
@@ -1570,10 +1577,10 @@ function bind() {
     const files = (S.allEntries || []).filter((e) => e.type === "file").map((e) => e.path);
     const sel = files.filter((p) => S.sel.has(p));
     const paths = sel.length ? sel : files;
-    if (!paths.length) { log("Harita / 3B: bu klasörde veri dosyası yok", "w"); return; }
+    if (!paths.length) { log(T("Harita / 3B: bu klasörde veri dosyası yok"), "w"); return; }
     LS.set("geo.files", paths);
     window.open("map.html", "elris2d_map");
-    log(`Harita / 3B: ${paths.length} hat ${sel.length ? "(seçili)" : "(klasördeki tümü)"} açıldı`, "o");
+    log(T`Harita / 3B: ${paths.length} hat ${sel.length ? T("(seçili)") : T("(klasördeki tümü)")} açıldı`, "o");
   };
   $("#btnSelClear").onclick = clearSelection;
   $("#btnEdit").onclick = () => { S.editing = !S.editing; $("#btnEdit").classList.toggle("on", S.editing); document.body.classList.toggle("editing", S.editing); updateXhint(); };
@@ -1586,12 +1593,13 @@ function bind() {
     $("#about").hidden = false;
     const a = await api("/api/about").catch(() => null);
     if (a) {
-      $("#aboutVer").textContent = "Sürüm " + a.version + (a.date ? " · Son güncelleme: " + a.date.split("-").reverse().join(".") : "");
+      $("#aboutVer").textContent = T("Sürüm ") + a.version + (a.date ? T(" · Son güncelleme: ") + (LANG === "en" ? a.date : a.date.split("-").reverse().join(".")) : "");
       $("#aboutEnv").textContent = `Python ${a.python} · NumPy ${a.numpy} · SciPy ${a.scipy}`;
     }
   };
   $("#btnAbout").onclick = openAbout;
   $("#btnQuit").onclick = quitApp;
+  $("#btnLang").textContent = LANG === "en" ? "TR" : "EN"; $("#btnLang").onclick = switchLang;
   $("#brand").onclick = openAbout;
   // pencerenin dışına tıklayınca kapan
   ["help", "about"].forEach((id) => $("#" + id).addEventListener("click", (e) => { if (e.target.id === id) e.target.hidden = true; }));
@@ -1668,7 +1676,10 @@ function bind() {
   if (LS.get("settingsHidden", false)) $("#btnSettings").click();
   bind(); setupSplitters(); setupPlotEvents();
   $("#btnRun").disabled = true;
+  api("/api/lang", { lang: LANG }).catch(() => null);      // exe'nin açılış ekranı da bu dilde olsun
   await initExplorer();
   $("#fileList").focus();
   drawAll();
+  const again = sessionStorage.getItem("elris2d.reopen");    // dil değişiminden önce açık olan dosya
+  if (again) { sessionStorage.removeItem("elris2d.reopen"); await loadFile(again); }
 })();

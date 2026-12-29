@@ -7,7 +7,7 @@ const LS = {
   set(k, v) { localStorage.setItem("elris2d." + k, JSON.stringify(v)); },
 };
 async function api(url, body) {
-  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {});
+  const r = await fetch(url, body ? { method: "POST", headers: { "Content-Type": "application/json", "X-Lang": LANG }, body: JSON.stringify(body) } : { headers: { "X-Lang": LANG } });
   const j = await r.json();
   if (!r.ok) { const e = new Error(j.error || r.statusText); e.data = j; throw e; }
   return j;
@@ -30,6 +30,8 @@ function b64f32(s) {
   return new Float32Array(u.buffer);
 }
 
+const NORTH = LANG === "en" ? "N" : "K", EAST = LANG === "en" ? "E" : "D";
+
 // ============================================================ durum
 const G = {
   lines: [],          // {path, info, on}
@@ -48,22 +50,22 @@ async function loadLines() {
   const paths = LS.get("geo.files", []);
   if (!paths.length) {
     G.lines = []; renderLines();
-    if (!G.vol) msg("Hat seçilmedi.\nAna ekranda dosya listesinden hatları seçin (Ctrl+tık / Shift+tık) ve\n“🗺 Harita / 3B” düğmesine basın.\nDaha önce kaydettiğiniz bir hacmi “📂 Hacim aç” ile açabilirsiniz.");
+    if (!G.vol) msg(T("Hat seçilmedi.\nAna ekranda dosya listesinden hatları seçin (Ctrl+tık / Shift+tık) ve\n“🗺 Harita / 3B” düğmesine basın.\nDaha önce kaydettiğiniz bir hacmi “📂 Hacim aç” ile açabilirsiniz."));
     return;
   }
-  status("Hat bilgileri okunuyor…");
+  status(T("Hat bilgileri okunuyor…"));
   const prev = new Map(G.lines.map((l) => [l.path, l.on]));
   try {
     const r = await api("/api/geo/lines", { paths });
     G.lines = r.lines.map((info) => ({ path: info.path, info,
       on: prev.has(info.path) ? prev.get(info.path) : !info.error }));
-  } catch (e) { status("Hata: " + e.message); return; }
+  } catch (e) { status(T("Hata: ") + e.message); return; }
   renderLines();
-  status("Hazır");
+  status(T("Hazır"));
   if (!G.vol) {
     const ready = G.lines.filter((l) => l.on && l.info.loc && l.info.result).length;
-    msg(ready ? `${ready} hat hazır. “▶ Hacmi oluştur” ile derinlik dilimlerini ve 3B hacmi üretin.`
-      : "Hacim için her hattın .loc dosyası ve kayıtlı ters çözüm sonucu gerekli.\nEksik .loc dosyalarını soldaki “.loc üret” bölümünden yazabilir,\nters çözümleri ana ekranda “▶ Seçilenleri çöz” ile yapabilirsiniz.");
+    msg(ready ? T`${ready} hat hazır. “▶ Hacmi oluştur” ile derinlik dilimlerini ve 3B hacmi üretin.`
+      : T("Hacim için her hattın .loc dosyası ve kayıtlı ters çözüm sonucu gerekli.\nEksik .loc dosyalarını soldaki “.loc üret” bölümünden yazabilir,\nters çözümleri ana ekranda “▶ Seçilenleri çöz” ile yapabilirsiniz."));
   }
 }
 function renderLines() {
@@ -71,50 +73,50 @@ function renderLines() {
   el.innerHTML = G.lines.map((l, i) => {
     const f = l.info;
     const tags = [];
-    if (f.error) tags.push(`<span class="tag no" title="${f.error}">okunamadı</span>`);
+    if (f.error) tags.push(T`<span class="tag no" title="${f.error}">okunamadı</span>`);
     else {
-      tags.push(f.loc ? `<span class="tag ok" title="${f.loc.per_electrode ? "elektrot başına konum" : "başlangıç–bitiş"} · ${f.loc_path}">.loc</span>`
-        : `<span class="tag no" title="${f.loc_error || (f.loc_path + " yok")}">.loc yok</span>`);
-      tags.push(f.result ? `<span class="tag ${f.result.stale ? "old" : "ok"}" title="${f.result.stale ? "Veri dosyası sonuçtan sonra değişmiş" : "Kayıtlı ters çözüm"} · ${f.result.saved || ""}">RMS ${fmt(f.result.rms)} %</span>`
-        : '<span class="tag no" title="Ana ekranda ters çözümü yapın">sonuç yok</span>');
+      tags.push(f.loc ? `<span class="tag ok" title="${f.loc.per_electrode ? T("elektrot başına konum") : T("başlangıç–bitiş")} · ${f.loc_path}">.loc</span>`
+        : T`<span class="tag no" title="${f.loc_error || (f.loc_path + T(" yok"))}">.loc yok</span>`);
+      tags.push(f.result ? `<span class="tag ${f.result.stale ? "old" : "ok"}" title="${f.result.stale ? T("Veri dosyası sonuçtan sonra değişmiş") : T("Kayıtlı ters çözüm")} · ${f.result.saved || ""}">RMS ${fmt(f.result.rms)} %</span>`
+        : T('<span class="tag no" title="Ana ekranda ters çözümü yapın">sonuç yok</span>'));
     }
-    const geo = f.loc ? `${fmt(f.loc.length, 1)} m · ${fmt(f.loc.azimuth, 0)}°` : (f.n_el ? `${f.n_el} elektrot · a=${fmt(f.spacing)}` : "");
+    const geo = f.loc ? `${fmt(f.loc.length, 1)} m · ${fmt(f.loc.azimuth, 0)}°` : (f.n_el ? T`${f.n_el} elektrot · a=${fmt(f.spacing)}` : "");
     return `<div class="ln ${l.on ? "" : "off"}" data-i="${i}"><input type="checkbox" ${l.on ? "checked" : ""} ${f.error ? "disabled" : ""}>` +
-      `<span class="nm" title="${l.path}">${f.name}</span><span class="mv"><button data-mv="-1" title="Yukarı">↑</button><button data-mv="1" title="Aşağı">↓</button></span>` +
+      T`<span class="nm" title="${l.path}">${f.name}</span><span class="mv"><button data-mv="-1" title="Yukarı">↑</button><button data-mv="1" title="Aşağı">↓</button></span>` +
       `<div class="sub">${tags.join("")}<span>${geo}</span></div></div>`;
   }).join("");
   const on = G.lines.filter((l) => l.on);
-  $("#lineCount").textContent = G.lines.length ? `${on.length}/${G.lines.length} işaretli` : "";
+  $("#lineCount").textContent = G.lines.length ? T`${on.length}/${G.lines.length} işaretli` : "";
   const noLoc = on.filter((l) => !l.info.loc).length, noRes = on.filter((l) => !l.info.result).length;
-  $("#lineHint").textContent = [noLoc ? `${noLoc} hattın .loc dosyası yok` : "", noRes ? `${noRes} hattın sonucu yok` : ""].filter(Boolean).join(" · ");
+  $("#lineHint").textContent = [noLoc ? T`${noLoc} hattın .loc dosyası yok` : "", noRes ? T`${noRes} hattın sonucu yok` : ""].filter(Boolean).join(" · ");
   $("#lineHint").className = "hint" + (noLoc || noRes ? " warn" : "");
 }
 async function genLoc() {
   const on = G.lines.filter((l) => l.on && !l.info.error);
-  if (!on.length) { status("İşaretli hat yok"); return; }
+  if (!on.length) { status(T("İşaretli hat yok")); return; }
   const r = await api("/api/geo/genloc", { paths: on.map((l) => l.path), x: +$("#gX").value, y: +$("#gY").value,
     azimuth: +$("#gAz").value, line_spacing: +$("#gSp").value, side: $("#gSide").value, overwrite: $("#gOver").checked })
     .catch((e) => ({ errors: [e.message], written: [], skipped: [] }));
   const parts = [];
-  if (r.written.length) parts.push(`${r.written.length} .loc yazıldı`);
-  if (r.skipped.length) parts.push(`${r.skipped.length} dosya zaten vardı, atlandı (üzerine yazmak için kutuyu işaretleyin)`);
-  if (r.errors.length) parts.push("hata: " + r.errors.join("; "));
-  status(parts.join(" · ") || "Değişiklik yok");
+  if (r.written.length) parts.push(T`${r.written.length} .loc yazıldı`);
+  if (r.skipped.length) parts.push(T`${r.skipped.length} dosya zaten vardı, atlandı (üzerine yazmak için kutuyu işaretleyin)`);
+  if (r.errors.length) parts.push(T("hata: ") + r.errors.join("; "));
+  status(parts.join(" · ") || T("Değişiklik yok"));
   await loadLines();
 }
 
 // ============================================================ hacim
 async function build() {
   const paths = G.lines.filter((l) => l.on && !l.info.error).map((l) => l.path);
-  if (!paths.length) { status("İşaretli hat yok"); return; }
+  if (!paths.length) { status(T("İşaretli hat yok")); return; }
   saveOpts();
-  status("Hacim oluşturuluyor…"); $("#btnBuild").disabled = true;
+  status(T("Hacim oluşturuluyor…")); $("#btnBuild").disabled = true;
   const num = (id) => { const v = $("#" + id).value; return v === "" ? null : +v; };
   try {
     const v = await api("/api/geo/volume", { paths, n_levels: num("oLevels"), zmax: num("oZmax"), step: num("oStep"), halfwidth: num("oHw") });
     await showVolume(v);
   } catch (e) {
-    status("Hata: " + e.message + (e.data && e.data.skipped && e.data.skipped.length ? " · " + e.data.skipped.join("; ") : ""));
+    status(T("Hata: ") + e.message + (e.data && e.data.skipped && e.data.skipped.length ? " · " + e.data.skipped.join("; ") : ""));
   } finally { $("#btnBuild").disabled = false; }
 }
 async function showVolume(v) {
@@ -123,15 +125,15 @@ async function showVolume(v) {
   $("#sliceK").max = v.nz - 1; $("#sliceK").value = G.k;
   $("#btnPng").disabled = false; $("#btnCsv").disabled = false; $("#btnSaveVol").disabled = false;
   const W = (v.nx - 1) * v.step, H = (v.ny - 1) * v.step;
-  $("#volInfo").textContent = `${v.lines.length} hat · ızgara ${v.nx}×${v.ny}×${v.nz} (adım ${fmt(v.step)} m) · ` +
-    `${fmt(W, 1)}×${fmt(H, 1)} m · derinlik ${fmt(v.depths[0])}–${fmt(v.depths[v.nz - 1])} m · bant ±${fmt(v.halfwidth)} m` +
-    (v.path ? ` · dosya: ${baseName(v.path)}${v.saved ? ` (${v.saved})` : ""}` : "");
+  $("#volInfo").textContent = T`${v.lines.length} hat · ızgara ${v.nx}×${v.ny}×${v.nz} (adım ${fmt(v.step)} m) · ` +
+    T`${fmt(W, 1)}×${fmt(H, 1)} m · derinlik ${fmt(v.depths[0])}–${fmt(v.depths[v.nz - 1])} m · bant ±${fmt(v.halfwidth)} m` +
+    (v.path ? T` · dosya: ${baseName(v.path)}${v.saved ? ` (${v.saved})` : ""}` : "");
   if (!$("#isoVals").value.trim()) {
     const lo = Math.pow(10, v.range[0] + 0.15 * (v.range[1] - v.range[0])), hi = Math.pow(10, v.range[1] - 0.15 * (v.range[1] - v.range[0]));
     $("#isoVals").value = `${fmtRho(lo)}, ${fmtRho(hi)}`;
   }
   msg("");
-  status("Hazır" + (v.skipped.length ? ` · atlanan: ${v.skipped.join("; ")}` : ""));
+  status(T("Hazır") + (v.skipped.length ? T` · atlanan: ${v.skipped.join("; ")}` : ""));
   resetView(false);
   gl3.slicesDirty = true; gl3.geomDirty = true;
   await loadIso();
@@ -158,38 +160,38 @@ function applyView(s) {
 function volDir() { return LS.get("geo.volDir", null) || (G.lines[0] ? dirName(G.lines[0].path) : null); }
 async function saveVol() {
   if (!G.vol) return;
-  const b = $("#btnSaveVol"), v = G.vol; b.disabled = true; status("Kaydetme penceresi açık…");
+  const b = $("#btnSaveVol"), v = G.vol; b.disabled = true; status(T("Kaydetme penceresi açık…"));
   try {
     const r = await api("/api/geo/savevol", { id: v.id, start: v.path ? dirName(v.path) : volDir(),
-      name: v.path ? baseName(v.path) : "hacim.elris3d", view: viewState() });
-    if (!r.path) { status("Kaydetme iptal edildi"); return; }
+      name: v.path ? baseName(v.path) : T("hacim.elris3d"), view: viewState() });
+    if (!r.path) { status(T("Kaydetme iptal edildi")); return; }
     v.path = r.path; LS.set("geo.volDir", dirName(r.path));
-    status(`Hacim kaydedildi: ${r.path} (${(r.size / 1024).toFixed(0)} KB)`);
-  } catch (e) { status("Hata: " + e.message); } finally { b.disabled = false; }
+    status(T`Hacim kaydedildi: ${r.path} (${(r.size / 1024).toFixed(0)} KB)`);
+  } catch (e) { status(T("Hata: ") + e.message); } finally { b.disabled = false; }
 }
 async function openVol(path) {
-  const b = $("#btnOpenVol"); b.disabled = true; status(path ? "Hacim açılıyor…" : "Dosya seçme penceresi açık…");
+  const b = $("#btnOpenVol"); b.disabled = true; status(path ? T("Hacim açılıyor…") : T("Dosya seçme penceresi açık…"));
   try {
     const v = await api("/api/geo/openvol", { path: path || null, start: volDir() });
-    if (!v.path) { status("Açma iptal edildi"); return; }
+    if (!v.path) { status(T("Açma iptal edildi")); return; }
     LS.set("geo.volDir", dirName(v.path));
     if (G.play) togglePlay();
     applyView(v.view); syncContour(); saveOpts();
     await showVolume(v);
-    status(`Açıldı: ${v.path}`);
-  } catch (e) { status("Hata: " + e.message); } finally { b.disabled = false; }
+    status(T`Açıldı: ${v.path}`);
+  } catch (e) { status(T("Hata: ") + e.message); } finally { b.disabled = false; }
 }
 async function loadIso() {
   if (!G.vol) return;
   const levels = $("#isoVals").value.split(/[,;\s]+/).map(Number).filter((x) => x > 0);
   saveOpts();
   if (!levels.length) { G.iso = []; gl3.geomDirty = true; draw(); return; }
-  status("İzoyüzeyler hesaplanıyor…");
+  status(T("İzoyüzeyler hesaplanıyor…"));
   try {
     const r = await api("/api/geo/iso", { id: G.vol.id, levels });
     G.iso = r.surfaces.map((s) => ({ level: s.level, n: s.n, tris: b64f32(s.tris) }));
-    status("Hazır · " + G.iso.map((s) => `${fmtRho(s.level)} Ω·m: ${s.n} üçgen`).join(" · "));
-  } catch (e) { status("Hata: " + e.message); }
+    status(T("Hazır · ") + G.iso.map((s) => T`${fmtRho(s.level)} Ω·m: ${s.n} üçgen`).join(" · "));
+  } catch (e) { status(T("Hata: ") + e.message); }
   gl3.geomDirty = true; draw();
 }
 
@@ -377,7 +379,7 @@ function drawColorbar(ctx, sc, x, y, h) {
   ctx.fillStyle = css("--fg2"); ctx.font = "11px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "middle";
   const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(h / 22))));
   for (let i = 0; i <= n; i += step) { const l = sc.lo + (sc.hi - sc.lo) * i / n; ctx.fillText(fmtRho(Math.pow(10, l)), x + 21, y + h - i * bh); }
-  ctx.save(); ctx.translate(x + 64, y + h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText("Özdirenç (Ω·m)", 0, 0); ctx.restore();
+  ctx.save(); ctx.translate(x + 64, y + h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText(T("Özdirenç (Ω·m)"), 0, 0); ctx.restore();
 }
 // harita eksen işaretleri (yerel metre): eksen yazıları ve ızgara aynı değerleri kullanır
 function mapTicks(w, h, small) {
@@ -400,12 +402,12 @@ function axesFor(ctx, P) {
     ctx.fillText(big ? t.toFixed(0) : fmt(t, 1), P.x0 - 6, y);
   }
   ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-  ctx.fillText(big ? "Doğu (m)" : "x (m)", P.x0 + P.w / 2, P.y0 + P.h + 34);
-  ctx.save(); ctx.translate(P.x0 - (big ? 62 : 44), P.y0 + P.h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(big ? "Kuzey (m)" : "y (m)", 0, 0); ctx.restore();
+  ctx.fillText(big ? T("Doğu (m)") : "x (m)", P.x0 + P.w / 2, P.y0 + P.h + 34);
+  ctx.save(); ctx.translate(P.x0 - (big ? 62 : 44), P.y0 + P.h / 2); ctx.rotate(-Math.PI / 2); ctx.fillText(big ? T("Kuzey (m)") : "y (m)", 0, 0); ctx.restore();
   // kuzey oku
   const ax = P.x0 + P.w - 14, ay = P.y0 + 10;
   ctx.fillStyle = css("--fg"); ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(ax - 5, ay + 12); ctx.lineTo(ax + 5, ay + 12); ctx.closePath(); ctx.fill();
-  ctx.textBaseline = "top"; ctx.fillText("K", ax, ay + 13);
+  ctx.textBaseline = "top"; ctx.fillText(NORTH, ax, ay + 13);
 }
 let lastPanel = null;
 function drawSlices() {
@@ -420,7 +422,7 @@ function drawSlices() {
     const P = drawPanel(ctx, G.k, sc, big ? 84 : 66, 34, W - (big ? 84 : 66) - 110, H - 34 - 50, opts);
     axesFor(ctx, P); lastPanel = P;
     ctx.fillStyle = css("--fg"); ctx.font = "600 13px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
-    ctx.fillText(`Derinlik ${fmt(v.depths[G.k])} m`, P.x0, 10);
+    ctx.fillText(T`Derinlik ${fmt(v.depths[G.k])} m`, P.x0, 10);
     drawColorbar(ctx, sc, W - 96, P.y0, P.h);
   } else {
     const n = v.nz, Wm = (v.nx - 1) * v.step || 1, Hm = (v.ny - 1) * v.step || 1;
@@ -449,7 +451,7 @@ function readout(e) {
   if (i < 0 || j < 0 || i >= v.nx || j >= v.ny) { ro.textContent = ""; return; }
   const val = at(G.k, j, i);
   ro.textContent = `x ${fmt(v.origin[0] + x, 2)}  y ${fmt(v.origin[1] + y, 2)}  z ${fmt(v.depths[G.k])} m  ` +
-    (isFinite(val) ? `ρ ${fmtRho(Math.pow(10, val))} Ω·m` : "veri yok");
+    (isFinite(val) ? `ρ ${fmtRho(Math.pow(10, val))} Ω·m` : T("veri yok"));
 }
 
 // ============================================================ 3B (WebGL)
@@ -477,7 +479,7 @@ const norm3 = (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]
 function initGL() {
   const cv = $("#cv3d");
   const gl = cv.getContext("webgl", { antialias: true, preserveDrawingBuffer: true, premultipliedAlpha: false });
-  if (!gl) { msg("Bu tarayıcıda WebGL yok; 3B görünüm kullanılamıyor."); return null; }
+  if (!gl) { msg(T("Bu tarayıcıda WebGL yok; 3B görünüm kullanılamıyor.")); return null; }
   const mk = (vs, fs) => {
     const p = gl.createProgram();
     for (const [t, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
@@ -732,18 +734,18 @@ function overlay3d(ov, M, W, H, sc, eye) {
     const xs = (m) => (nx0 ? -m * off : Wm + m * off), ys = (m) => (ny0 ? -m * off : Hm + m * off);
     gx.forEach((x) => label([x, ys(1), e], f(o[0] + x))); gy.forEach((y) => label([xs(1), y, e], f(o[1] + y)));
     gd.forEach((d) => d !== e && label([xs(0.8), ny0 ? Hm + 0.8 * off : -0.8 * off, d], `${+d.toFixed(3)} m`));
-    label([Wm / 2, ys(2.4), e], big ? "Doğu (m)" : "x (m)"); label([xs(2.6), Hm / 2, e], big ? "Kuzey (m)" : "y (m)");
+    label([Wm / 2, ys(2.4), e], big ? T("Doğu (m)") : "x (m)"); label([xs(2.6), Hm / 2, e], big ? T("Kuzey (m)") : "y (m)");
   }
   if ($("#dBox").checked) {
     if (!grid) {
-      label([0, -0.06 * Hm, 0], `${big ? "D" : "x"} ${f(o[0])}`); label([Wm, -0.06 * Hm, 0], f(o[0] + Wm));
-      label([-0.06 * Wm, Hm, 0], `${big ? "K" : "y"} ${f(o[1] + Hm)}`);
+      label([0, -0.06 * Hm, 0], `${big ? EAST : "x"} ${f(o[0])}`); label([Wm, -0.06 * Hm, 0], f(o[0] + Wm));
+      label([-0.06 * Wm, Hm, 0], `${big ? NORTH : "y"} ${f(o[1] + Hm)}`);
       label([-0.04 * Wm, 0, 0], "0 m"); label([-0.04 * Wm, 0, D], `${fmt(D)} m`);
     }
     const a = proj(w(Wm * 0.5, Hm * 1.02, 0)), b = proj(w(Wm * 0.5, Hm * 1.12, 0));
     if (a && b) {
       ctx.strokeStyle = css("--fg"); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
-      ctx.fillStyle = css("--fg"); ctx.fillText("K", b[0] + (b[0] - a[0]) * 0.4, b[1] + (b[1] - a[1]) * 0.4);
+      ctx.fillStyle = css("--fg"); ctx.fillText(NORTH, b[0] + (b[0] - a[0]) * 0.4, b[1] + (b[1] - a[1]) * 0.4);
     }
   }
   drawColorbar(ctx, sc, W - 96, 20, Math.min(H - 80, 300));
@@ -751,9 +753,9 @@ function overlay3d(ov, M, W, H, sc, eye) {
   let y = 12;
   for (const s of G.iso) {
     const c = colorOf(sc, Math.log10(s.level)); ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(12, y + 2, 12, 10);
-    ctx.fillStyle = css("--fg2"); ctx.fillText(`${fmtRho(s.level)} Ω·m izoyüzeyi`, 30, y); y += 17;
+    ctx.fillStyle = css("--fg2"); ctx.fillText(T`${fmtRho(s.level)} Ω·m izoyüzeyi`, 30, y); y += 17;
   }
-  ctx.fillText(`Düşey abartma ×${$("#vex").value}`, 12, y + 2);
+  ctx.fillText(T`Düşey abartma ×${$("#vex").value}`, 12, y + 2);
 }
 function bind3d() {
   const cv = $("#cv3d"); let drag = null;
@@ -808,7 +810,7 @@ function exportPng() {
     const c = cv.getContext("2d"); c.drawImage(a, 0, 0); c.drawImage(b, 0, 0, a.width, a.height);
   } else cv = $("#cv2d");
   const link = document.createElement("a");
-  link.download = G.view === "d3" ? "elris2d_3b.png" : (G.mode === "one" ? `elris2d_derinlik_${fmt(G.vol.depths[G.k])}m.png` : "elris2d_derinlik_dilimleri.png");
+  link.download = G.view === "d3" ? T("elris2d_3b.png") : (G.mode === "one" ? T`elris2d_derinlik_${fmt(G.vol.depths[G.k])}m.png` : T("elris2d_derinlik_dilimleri.png"));
   link.href = cv.toDataURL("image/png"); link.click();
 }
 function bind() {
@@ -846,7 +848,7 @@ function bind() {
   $("#vex").addEventListener("input", () => { saveOpts(); gl3.geomDirty = true; requestDraw(); });
   $("#btnResetView").onclick = () => resetView(true);
   $("#btnPng").onclick = exportPng;
-  $("#btnCsv").onclick = () => { if (G.vol) location.href = `/api/geo/export/${G.vol.id}`; };
+  $("#btnCsv").onclick = () => { if (G.vol) location.href = `/api/geo/export/${G.vol.id}?lang=${LANG}`; };
   $("#btnTheme").onclick = () => {
     const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
     document.documentElement.dataset.theme = t; LS.set("theme", t); gl3.slicesDirty = true; draw();

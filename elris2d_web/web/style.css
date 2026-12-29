@@ -183,6 +183,7 @@ body.editing #crossBig, body.editing #histChart.cross { cursor: crosshair; }
   color: var(--fg2); border-left: 3px solid var(--grp); background: color-mix(in srgb, var(--grp) 9%, transparent); }
 .set-sec.off { opacity: .45; }
 .set-sec.off h4::after { content: " · bu hücre tipinde kullanılmaz"; text-transform: none; letter-spacing: 0; color: var(--fg3); font-weight: 400; }
+:lang(en) .set-sec.off h4::after { content: " · not used with this cell type"; }
 .set-sec label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 5px 0; font-size: 12px; color: var(--fg2); }
 .set-sec label input[type=number] { width: 78px; text-align: right; }
 .set-sec label select { width: 150px; }
