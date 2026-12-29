@@ -107,26 +107,27 @@ def _install_samples() -> str | None:
 if __name__ == "__main__":
     args = sys.argv[1:]
     _redirect_output(args)
+    from elris2d_web.i18n import tr       # son seçilen dil (~/ELRIS2D_Web/lang.txt)
     # uzun süren yüklemeler sırayla: açılış ekranı ne yapıldığını yazar
-    _progress(58, "Sayısal hesap kütüphanesi yükleniyor (NumPy)…")
+    _progress(58, tr("Sayısal hesap kütüphanesi yükleniyor (NumPy)…"))
     import numpy  # noqa: F401
-    _progress(63, "SciPy yükleniyor: özel fonksiyonlar…")
+    _progress(63, tr("SciPy yükleniyor: özel fonksiyonlar…"))
     import scipy.special  # noqa: F401
-    _progress(69, "SciPy yükleniyor: doğrusal cebir…")
+    _progress(69, tr("SciPy yükleniyor: doğrusal cebir…"))
     import scipy.linalg  # noqa: F401
     import scipy.sparse.linalg  # noqa: F401
-    _progress(75, "SciPy yükleniyor: enterpolasyon…")
+    _progress(75, tr("SciPy yükleniyor: enterpolasyon…"))
     import scipy.interpolate  # noqa: F401
-    _progress(82, "Arayüz sunucusu yükleniyor (Flask)…")
+    _progress(82, tr("Arayüz sunucusu yükleniyor (Flask)…"))
     import flask  # noqa: F401
-    _progress(90, "Ters çözüm çekirdeği yükleniyor…")
+    _progress(90, tr("Ters çözüm çekirdeği yükleniyor…"))
     from elris2d_web.server import main
-    _progress(94, "Örnek veriler hazırlanıyor…")
+    _progress(94, tr("Örnek veriler hazırlanıyor…"))
     samples = _install_samples()
     if "--dir" not in args:
         # çift tıklamada gezgin örnek klasöründe (yoksa kullanıcı klasöründe) açılsın
         args = ["--dir", samples or os.path.expanduser("~")] + args
-    _progress(96, "Sunucu başlatılıyor…")
+    _progress(96, tr("Sunucu başlatılıyor…"))
     lock = _StartLock()
 
     def ready():

@@ -18,7 +18,7 @@ a = Analysis(
     [os.path.join(SPECPATH, "launcher.py")],
     pathex=[ROOT],
     datas=[(os.path.join(ROOT, "elris2d_web", "web"), "elris2d_web/web"),
-           (os.path.join(ROOT, "samples"), "samples")],      # örnek CERES verileri
+           (os.path.join(ROOT, "samples", "*.dat"), "samples")],      # örnek CERES verileri
     hiddenimports=[],
     excludes=EXCLUDES,
     noarchive=False,
@@ -34,7 +34,8 @@ from PyInstaller.utils.win32.versioninfo import (
 with open(os.path.join(ROOT, "elris2d_web", "__init__.py"), encoding="utf-8") as f:
     _init = f.read()
 VERSION = re.search(r'__version__\s*=\s*"([^"]+)"', _init).group(1)
-DATE = ".".join(reversed(re.search(r'__date__\s*=\s*"([^"]+)"', _init).group(1).split("-")))   # gg.aa.yyyy
+ISO_DATE = re.search(r'__date__\s*=\s*"([^"]+)"', _init).group(1)
+DATE = ".".join(reversed(ISO_DATE.split("-")))        # gg.aa.yyyy
 _nums = [int(x) for x in re.findall(r"\d+", VERSION)[:4]]
 _vt = tuple((_nums + [0, 0, 0, 0])[:4])
 
@@ -62,11 +63,15 @@ VERSION_INFO = VSVersionInfo(
 # sonra launcher.py "@yüzde|ileti" gönderir. PyInstaller'ın ekran betiğine (Tcl) eklenir.
 BAR_TCL = r"""
 set elris_n 0
+# dil: arayuzde son secilen (~/ELRIS2D_Web/lang.txt; bkz. elris2d_web/i18n.py), yoksa Turkce
+set elris_en 0
+catch { set f [open [file join $env(USERPROFILE) ELRIS2D_Web lang.txt]]; set elris_en [string equal [string trim [read $f]] en]; close $f }
+proc elris_tr {t e} { global elris_en; if {$elris_en} { return $e }; return $t }
 set elris_total %d
 .root.canvas create rectangle 60 214 380 222 -fill #2c3340 -outline ""
 .root.canvas create rectangle 60 214 60 222 -fill #3d8bfd -outline "" -tag elris_bar
-.root.canvas create text 220 242 -fill #9aa4b5 -font {{Segoe UI} -13} -tag elris_txt -text "Ba\u015flat\u0131l\u0131yor\u2026"
-.root.canvas create text 220 174 -fill #d8dde6 -font {{Segoe UI} -13} -text "%s"
+.root.canvas create text 220 242 -fill #9aa4b5 -font {{Segoe UI} -13} -tag elris_txt -text [elris_tr "Ba\u015flat\u0131l\u0131yor\u2026" "Starting\u2026"]
+.root.canvas create text 220 174 -fill #d8dde6 -font {{Segoe UI} -13} -text [elris_tr "%s" "%s"]
 .root.canvas create text 220 194 -fill #9aa4b5 -font {{Segoe UI} -13} -text "%s"
 proc elris_update {args} {
     global status_text elris_n elris_total
@@ -76,7 +81,7 @@ proc elris_update {args} {
         incr elris_n
         if {$elris_n > $elris_total} { set elris_n $elris_total }
         set p [expr {55.0 * $elris_n / $elris_total}]
-        .root.canvas itemconfigure elris_txt -text "Program dosyalar\u0131 a\u00e7\u0131l\u0131yor\u2026 ($elris_n / $elris_total)"
+        .root.canvas itemconfigure elris_txt -text "[elris_tr "Program dosyalar\u0131 a\u00e7\u0131l\u0131yor" "Unpacking the program files"]\u2026 ($elris_n / $elris_total)"
     }
     .root.canvas coords elris_bar 60 214 [expr {60 + 3.2 * $p}] 222
 }
@@ -93,7 +98,9 @@ class ProgressSplash(Splash):
     def generate_script(self):
         script = super().generate_script() + BAR_TCL % (
             len(a.binaries) + len(a.datas),
-            _tcl(f"Sürüm {VERSION}  ·  Son güncelleme: {DATE}"), _tcl("İrfan Akca"))
+            _tcl(f"Sürüm {VERSION}  ·  Son güncelleme: {DATE}"),
+            _tcl(f"Version {VERSION}  ·  Last update: {ISO_DATE}"), _tcl("İrfan Akca"))
+        assert script.isascii()      # PyInstaller betiğin uzunluğunu harfle sayar: ASCII dışı harf olursa sonu kesilir
         with open(self.script_name, "w", encoding="utf-8") as f:
             f.write(script)
         return script
