@@ -20,9 +20,10 @@ import numpy as np
 from flask import Flask, jsonify, request, send_from_directory, Response
 from scipy.interpolate import griddata
 
-from . import __version__, __date__
+from . import __version__, __date__, i18n
 from .core.datfile import read_dat, write_subset, median_depth, ARRAY_NAMES
 from .core.inversion import Inversion, InvOptions
+from .i18n import tr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
@@ -33,6 +34,20 @@ DATA_EXT = (".dat",)
 app = Flask(__name__, static_folder=None)
 JOBS: dict[str, dict] = {}
 _header_cache: dict[tuple, dict] = {}
+
+
+# ---------------------------------------------------------------- dil
+@app.before_request
+def _set_lang():
+    """Arayüz, isteklerle dilini bildirir (X-Lang; indirme bağlantılarında ?lang=)."""
+    i18n.set_lang(request.headers.get("X-Lang") or request.args.get("lang"))
+
+
+@app.post("/api/lang")
+def save_lang():
+    """Seçili dili saklar: exe'nin açılış ekranı bir sonraki açılışta bu dilde olur."""
+    i18n.save(request.get_json().get("lang"))
+    return jsonify({"lang": i18n.lang})
 
 
 # ---------------------------------------------------------------- yardımcılar
@@ -68,7 +83,7 @@ def _quick_header(path: str) -> dict:
         st = os.stat(path)
     except OSError:
         return {}
-    key = (path, st.st_mtime, st.st_size)
+    key = (path, st.st_mtime, st.st_size, i18n.lang)
     if key in _header_cache:
         return _header_cache[key]
     info = {}
@@ -82,7 +97,7 @@ def _quick_header(path: str) -> dict:
             _header_cache[key] = info
             return info
         arr = int(float(lines[2].replace(",", " ").split()[0]))
-        info["array"] = ARRAY_NAMES.get(arr, f"Tip {arr}")
+        info["array"] = tr(ARRAY_NAMES[arr]) if arr in ARRAY_NAMES else tr("Tip {}", arr)
         if arr == 11:
             info["n"] = int(float(lines[6].split()[0])) if len(lines) > 6 else None
         else:
@@ -382,7 +397,7 @@ def quit_app():
     js = request.get_json()
     busy = sum(j["status"] not in _DONE for j in list(JOBS.values()))
     if busy and not js.get("force"):
-        return jsonify({"error": f"{busy} ters çözüm sürüyor", "busy": busy}), 409
+        return jsonify({"error": tr("{} ters çözüm sürüyor", busy), "busy": busy}), 409
     threading.Timer(0.4, _exit).start()        # yanıt tarayıcıya ulaşsın
     return jsonify({"ok": True})
 
@@ -408,9 +423,9 @@ def drives():
 def pickdir():
     """Windows'un yerel klasör seçme penceresini açar (sunucu yerelde çalışır)."""
     start = (request.json or {}).get("start") or DEFAULT_DIR
-    result = _native_dialog("askdirectory", start, title="Çalışma klasörünü seçin")
+    result = _native_dialog("askdirectory", start, title=tr("Çalışma klasörünü seçin"))
     if "error" in result:
-        return jsonify({"error": "Klasör penceresi açılamadı: " + result["error"]}), 500
+        return jsonify({"error": tr("Klasör penceresi açılamadı: ") + result["error"]}), 500
     return jsonify({"path": result.get("path")})
 
 
@@ -450,7 +465,7 @@ def browse():
     path = request.args.get("path") or DEFAULT_DIR
     path = os.path.abspath(path)
     if not os.path.isdir(path):
-        return jsonify({"error": f"Klasör bulunamadı: {path}"}), 404
+        return jsonify({"error": tr("Klasör bulunamadı: {}", path)}), 404
     dirs, files, hidden = [], [], []
     try:
         with os.scandir(path) as it:
@@ -470,7 +485,7 @@ def browse():
                 except OSError:
                     pass
     except PermissionError:
-        return jsonify({"error": "Erişim izni yok"}), 403
+        return jsonify({"error": tr("Erişim izni yok")}), 403
     dirs.sort(key=lambda d: _natural_key(d["name"]))
     files.sort(key=lambda f: _natural_key(f["name"]))
     parent = os.path.dirname(path) if os.path.dirname(path) != path else None
@@ -484,7 +499,7 @@ def load():
     try:
         s = read_dat(path)
     except Exception as e:
-        return jsonify({"error": f"Okunamadı: {e}"}), 400
+        return jsonify({"error": tr("Okunamadı: {}", e)}), 400
     p = _survey_payload(s)
     p["pseudo"] = _grid_pseudo(p["x"], p["depth"], p["rho"])
     if s.ip is not None and np.all(s.ip > 0):
@@ -506,27 +521,27 @@ def save_copy():
     ext = ext or ".dat"
     try:
         if read_dat(src).n != js.get("n"):
-            return jsonify({"error": "veri dosyası açıldıktan sonra değişmiş; dosyayı yeniden açın"}), 409
+            return jsonify({"error": tr("veri dosyası açıldıktan sonra değişmiş; dosyayı yeniden açın")}), 409
     except Exception as e:
-        return jsonify({"error": f"Okunamadı: {e}"}), 400
+        return jsonify({"error": tr("Okunamadı: {}", e)}), 400
     path = js.get("path")
     if not path:
-        r = _native_dialog("asksaveasfilename", os.path.dirname(src), title="Ayıklanmış verinin kopyasını kaydet",
-                           defaultextension=ext, initialfile=f"{base}_ayiklanmis{ext}",
-                           filetypes=[("Veri dosyası", "*.dat")])
+        r = _native_dialog("asksaveasfilename", os.path.dirname(src), title=tr("Ayıklanmış verinin kopyasını kaydet"),
+                           defaultextension=ext, initialfile=tr("{}_ayiklanmis{}", base, ext),
+                           filetypes=[(tr("Veri dosyası"), "*.dat")])
         if "error" in r:
-            return jsonify({"error": "Kaydetme penceresi açılamadı: " + r["error"]}), 500
+            return jsonify({"error": tr("Kaydetme penceresi açılamadı: ") + r["error"]}), 500
         path = r.get("path")
         if not path:
             return jsonify({"path": None})
     if not path.lower().endswith(DATA_EXT):
         path += ".dat"
         if os.path.exists(path):          # pencere bu adı sormadı: sessizce üzerine yazma
-            return jsonify({"error": f"{os.path.basename(path)} zaten var; adı uzantısıyla birlikte seçin"}), 409
+            return jsonify({"error": tr("{} zaten var; adı uzantısıyla birlikte seçin", os.path.basename(path))}), 409
     try:
         n = write_subset(src, path, mask)
     except (OSError, ValueError) as e:
-        return jsonify({"error": f"kaydedilemedi: {e}"}), 400
+        return jsonify({"error": tr("kaydedilemedi: {}", e)}), 400
     return jsonify({"path": path, "n": n})
 
 
@@ -591,7 +606,7 @@ def invert():
 def job_status(jid):
     job = JOBS.get(jid)
     if not job:
-        return jsonify({"error": "iş yok"}), 404
+        return jsonify({"error": tr("iş yok")}), 404
     if request.args.get("lite"):
         # toplu ters çözüm kuyruğu için hafif durum: model/veri dizileri gönderilmez
         h = job["history"]
@@ -659,7 +674,7 @@ def smooth_iter(jid):
     """Belirli bir iterasyonun yumuşatılmış model ızgarası."""
     job = JOBS.get(jid)
     if not job or not job.get("inv"):
-        return jsonify({"error": "iş yok"}), 404
+        return jsonify({"error": tr("iş yok")}), 404
     js = request.json
     vals = np.asarray(js["v"], float)
     return jsonify(_smooth_model(job["inv"], vals, log=not js.get("linear")))
@@ -677,7 +692,7 @@ def cancel(jid):
 def export(jid):
     job = JOBS.get(jid)
     if not job or not job["history"]:
-        return jsonify({"error": "sonuç yok"}), 404
+        return jsonify({"error": tr("sonuç yok")}), 404
     fmt = request.args.get("fmt", "xyz")
     it = int(request.args.get("it", len(job["history"]) - 1))
     h = job["history"][it]
@@ -685,7 +700,7 @@ def export(jid):
     name = os.path.splitext(os.path.basename(job["path"]))[0]
     buf = io.StringIO()
     if fmt == "xyz":
-        buf.write("x\tderinlik\tozdirenc_ohmm\n")
+        buf.write(tr("x\tderinlik\tozdirenc_ohmm\n"))
         for i in range(m["nblocks"]):
             if "cx" in m:   # çokgen hücre: ağırlık merkezi
                 x, z = m["cx"][i], m["cz"][i]
@@ -695,19 +710,19 @@ def export(jid):
         fn = f"{name}_model_it{it}.xyz"
     elif fmt == "blocks" and "polys" in m:
         # çokgen hücreler: köşe listesi (x1 z1; x2 z2; ...) + değer
-        buf.write("hucre,merkez_x,merkez_z,ozdirenc_ohmm,duyarlilik,koseler_x_z\n")
+        buf.write(tr("hucre,merkez_x,merkez_z,ozdirenc_ohmm,duyarlilik,koseler_x_z\n"))
         sens = job.get("sens") or [0] * m["nblocks"]
         for i in range(m["nblocks"]):
             p = m["polys"][i]
             verts = ";".join(f"{p[k]:.4f} {p[k + 1]:.4f}" for k in range(0, len(p), 2))
             buf.write(f"{i},{m['cx'][i]:.4f},{m['cz'][i]:.4f},{h['rho'][i]:.4f},{sens[i]:.5f},\"{verts}\"\n")
-        fn = f"{name}_hucreler_it{it}.csv"
+        fn = tr("{}_hucreler_it{}.csv", name, it)
     elif fmt == "blocks":
-        buf.write("x_sol,x_sag,z_ust,z_alt,ozdirenc_ohmm,duyarlilik\n")
+        buf.write(tr("x_sol,x_sag,z_ust,z_alt,ozdirenc_ohmm,duyarlilik\n"))
         sens = job.get("sens") or [0] * m["nblocks"]
         for i in range(m["nblocks"]):
             buf.write(f"{m['x0'][i]:.4f},{m['x1'][i]:.4f},{m['z0'][i]:.4f},{m['z1'][i]:.4f},{h['rho'][i]:.4f},{sens[i]:.5f}\n")
-        fn = f"{name}_bloklar_it{it}.csv"
+        fn = tr("{}_bloklar_it{}.csv", name, it)
     elif fmt == "data":
         # veri her zaman dosyadan (kayıttan yüklenen sonuçlarda bellekte ters çözüm nesnesi yok)
         s = read_dat(job["path"])
@@ -715,13 +730,13 @@ def export(jid):
             s, _ = _apply_mask(s, job["mask"])
         dd = median_depth(s)
         mid = s.midpoints()
-        buf.write("A,B,M,N,x_orta,derinlik,olculen,hesaplanan,fark_yuzde\n")
+        buf.write(tr("A,B,M,N,x_orta,derinlik,olculen,hesaplanan,fark_yuzde\n"))
         for i in range(s.n):
             e = (s.rho[i] - h["calc"][i]) / s.rho[i] * 100
             buf.write(f"{s.ax[i]},{s.bx[i]},{s.mx[i]},{s.nx[i]},{mid[i]:.4f},{dd[i]:.4f},{s.rho[i]:.5g},{h['calc'][i]:.5g},{e:.3f}\n")
-        fn = f"{name}_veri_it{it}.csv"
+        fn = tr("{}_veri_it{}.csv", name, it)
     else:
-        return jsonify({"error": "bilinmeyen format"}), 400
+        return jsonify({"error": tr("bilinmeyen format")}), 400
     return Response(buf.getvalue(), mimetype="text/plain",
                     headers={"Content-Disposition": f'attachment; filename="{fn}"'})
 
@@ -732,10 +747,10 @@ def save_to_disk():
     js = request.json
     job = JOBS.get(js["job"])
     if not job:
-        return jsonify({"error": "iş yok"}), 404
+        return jsonify({"error": tr("iş yok")}), 404
     base = os.path.splitext(job["path"])[0]
     out = []
-    for fmt, ext in (("xyz", "_model.xyz"), ("data", "_veri.csv")):
+    for fmt, ext in (("xyz", "_model.xyz"), ("data", tr("_veri.csv"))):
         with app.test_request_context(f"/api/job/{js['job']}/export?fmt={fmt}"):
             r = export(js["job"])
             p = base + "_elris2d" + ext
@@ -780,7 +795,7 @@ def _line_info(path: str) -> dict:
         out.update(n_el=int(len(el)), spacing=float(s.unit), x0=float(el[0]), x1=float(el[-1]),
                    doi=float(np.nanmax(median_depth(s))))
     except Exception as e:
-        out["error"] = f"okunamadı: {e}"
+        out["error"] = tr("okunamadı: {}", e)
         return out
     lp = loc_path_for(path)
     out["loc_path"] = lp
@@ -808,7 +823,7 @@ def _line_grid(path: str):
     el = np.sort(s.electrodes()[:, 0])
     rec = _read_record(path)
     if not rec:
-        raise ValueError("kayıtlı ters çözüm sonucu yok")
+        raise ValueError(tr("kayıtlı ters çözüm sonucu yok"))
     L = read_loc(loc_path_for(path))
     g = _smooth_any(rec["model"], rec["history"][-1]["rho"], xr=(float(el[0]), float(el[-1])))
     G = np.asarray(g["log10"], float).reshape(g["nz"], g["nx"])
@@ -843,7 +858,7 @@ def geo_genloc():
         origin = (float(js.get("x", 0)), float(js.get("y", 0)))
         az, sp = float(js.get("azimuth", 90)), float(js.get("line_spacing", 0))
     except (TypeError, ValueError):
-        return jsonify({"error": "başlangıç, azimut ve hat aralığı sayı olmalı"}), 400
+        return jsonify({"error": tr("başlangıç, azimut ve hat aralığı sayı olmalı")}), 400
     side = "left" if js.get("side") == "left" else "right"
     overwrite = bool(js.get("overwrite"))
     written, skipped, errors = [], [], []
@@ -855,8 +870,8 @@ def geo_genloc():
         try:
             el = read_dat(p).electrodes()[:, 0]
             pos = generate_positions(el, origin=origin, azimuth_deg=az, line_index=i, line_spacing=sp, side=side)
-            write_loc(lp, pos, f"ELRIS2D_Web: başlangıç ({origin[0]:g}, {origin[1]:g}), azimut {az:g}°, "
-                               f"hat {i + 1}, aralık {sp:g} m ({'sağ' if side == 'right' else 'sol'})")
+            write_loc(lp, pos, tr("ELRIS2D_Web: başlangıç ({:g}, {:g}), azimut {:g}°, hat {}, aralık {:g} m ({})", *origin, az,
+                                  i + 1, sp, tr("sağ") if side == "right" else tr("sol")))
             written.append(os.path.basename(lp))
         except Exception as e:
             errors.append(f"{os.path.basename(p)}: {e}")
@@ -875,7 +890,7 @@ def geo_volume():
         except Exception as e:
             skipped.append(f"{os.path.basename(p)}: {e}")
     if not lines:
-        return jsonify({"error": "kullanılabilir hat yok (her hat için .loc ve kayıtlı ters çözüm gerekli)",
+        return jsonify({"error": tr("kullanılabilir hat yok (her hat için .loc ve kayıtlı ters çözüm gerekli)"),
                         "skipped": skipped}), 400
 
     def num(k):
@@ -915,7 +930,8 @@ def _register_volume(V, names, rms) -> dict:
     }
 
 
-_VOL_TYPES = [("ELRIS2D hacim dosyası", "*.elris3d"), ("Tüm dosyalar", "*.*")]
+def _vol_types():
+    return [(tr("ELRIS2D hacim dosyası"), "*.elris3d"), (tr("Tüm dosyalar"), "*.*")]
 
 
 @app.post("/api/geo/savevol")
@@ -925,21 +941,21 @@ def geo_savevol():
     js = request.json
     rec = VOLS.get(js.get("id"))
     if not rec:
-        return jsonify({"error": "hacim bulunamadı; yeniden oluşturun"}), 404
+        return jsonify({"error": tr("hacim bulunamadı; yeniden oluşturun")}), 404
     path = js.get("path")
     if not path:
-        r = _native_dialog("asksaveasfilename", js.get("start") or DEFAULT_DIR, title="Hacmi kaydet",
-                           defaultextension=VOLUME_EXT, initialfile=js.get("name") or "hacim" + VOLUME_EXT,
-                           filetypes=_VOL_TYPES[:1])
+        r = _native_dialog("asksaveasfilename", js.get("start") or DEFAULT_DIR, title=tr("Hacmi kaydet"),
+                           defaultextension=VOLUME_EXT, initialfile=js.get("name") or tr("hacim") + VOLUME_EXT,
+                           filetypes=_vol_types()[:1])
         if "error" in r:
-            return jsonify({"error": "Kaydetme penceresi açılamadı: " + r["error"]}), 500
+            return jsonify({"error": tr("Kaydetme penceresi açılamadı: ") + r["error"]}), 500
         path = r.get("path")
         if not path:
             return jsonify({"path": None})
     if not path.lower().endswith(VOLUME_EXT):
         path += VOLUME_EXT
         if os.path.exists(path):          # pencere bu adı sormadı: sessizce üzerine yazma
-            return jsonify({"error": f"{os.path.basename(path)} zaten var; adı uzantısıyla birlikte seçin"}), 409
+            return jsonify({"error": tr("{} zaten var; adı uzantısıyla birlikte seçin", os.path.basename(path))}), 409
     view = js.get("view")
     try:
         save_volume(path, rec["vol"], {"program": f"ELRIS2D_Web {__version__}",
@@ -947,7 +963,7 @@ def geo_savevol():
                                        "lines": rec["lines"], "rms": rec["rms"],
                                        "view": view if isinstance(view, dict) else {}})
     except OSError as e:
-        return jsonify({"error": f"kaydedilemedi: {e}"}), 500
+        return jsonify({"error": tr("kaydedilemedi: {}", e)}), 500
     return jsonify({"path": path, "size": os.path.getsize(path)})
 
 
@@ -958,9 +974,9 @@ def geo_openvol():
     js = request.json
     path = js.get("path")
     if not path:
-        r = _native_dialog("askopenfilename", js.get("start") or DEFAULT_DIR, title="Hacim aç", filetypes=_VOL_TYPES)
+        r = _native_dialog("askopenfilename", js.get("start") or DEFAULT_DIR, title=tr("Hacim aç"), filetypes=_vol_types())
         if "error" in r:
-            return jsonify({"error": "Dosya penceresi açılamadı: " + r["error"]}), 500
+            return jsonify({"error": tr("Dosya penceresi açılamadı: ") + r["error"]}), 500
         path = r.get("path")
         if not path:
             return jsonify({"path": None})
@@ -979,7 +995,7 @@ def geo_iso():
     js = request.json
     rec = VOLS.get(js.get("id"))
     if not rec:
-        return jsonify({"error": "hacim bulunamadı; yeniden oluşturun"}), 404
+        return jsonify({"error": tr("hacim bulunamadı; yeniden oluşturun")}), 404
     V = rec["vol"]
     x, y = V.x - V.x[0], V.y - V.y[0]
     out = []
@@ -1001,16 +1017,16 @@ def geo_iso():
 def geo_export(vid):
     rec = VOLS.get(vid)
     if not rec:
-        return jsonify({"error": "hacim bulunamadı"}), 404
+        return jsonify({"error": tr("hacim bulunamadı")}), 404
     V = rec["vol"]
     Z, Y, X = np.meshgrid(V.z, V.y, V.x, indexing="ij")
     ok = np.isfinite(V.log10)
     buf = io.StringIO()
-    buf.write("x_dogu,y_kuzey,derinlik,ozdirenc_ohmm\n")
+    buf.write(tr("x_dogu,y_kuzey,derinlik,ozdirenc_ohmm\n"))
     for a, b, c, d in zip(X[ok], Y[ok], Z[ok], 10 ** V.log10[ok]):
         buf.write(f"{a:.3f},{b:.3f},{c:.3f},{d:.5g}\n")
     return Response(buf.getvalue(), mimetype="text/csv",
-                    headers={"Content-Disposition": "attachment; filename=elris2d_hacim.csv"})
+                    headers={"Content-Disposition": tr("attachment; filename=elris2d_hacim.csv")})
 
 
 def _listening(port: int) -> bool:
@@ -1042,17 +1058,17 @@ def _pick_port(port: int | None) -> tuple[int, bool]:
             return p, False
         if _same_app(p):
             return p, True
-    raise SystemExit(f"Port {first} başka bir program tarafından kullanılıyor; --port ile başka bir port seçin.")
+    raise SystemExit(tr("Port {} başka bir program tarafından kullanılıyor; --port ile başka bir port seçin.", first))
 
 
 def main(argv: list[str] | None = None, on_ready=None) -> None:
     """``on_ready``: sunucu istek almaya hazır olunca bir kez çağrılır (exe başlatıcısı kullanır)."""
     import argparse
     global DEFAULT_DIR
-    ap = argparse.ArgumentParser(prog="elris2d-web", description="ELRIS2D_Web – 2B özdirenç/IP ters çözüm arayüzü")
-    ap.add_argument("--port", type=int, help="sunucu portu (8765)")
-    ap.add_argument("--dir", help="dosya gezgininin ilk açılacağı klasör")
-    ap.add_argument("--no-browser", action="store_true", help="tarayıcıyı otomatik açma")
+    ap = argparse.ArgumentParser(prog="elris2d-web", description=tr("ELRIS2D_Web – 2B özdirenç/IP ters çözüm arayüzü"))
+    ap.add_argument("--port", type=int, help=tr("sunucu portu (8765)"))
+    ap.add_argument("--dir", help=tr("dosya gezgininin ilk açılacağı klasör"))
+    ap.add_argument("--no-browser", action="store_true", help=tr("tarayıcıyı otomatik açma"))
     ap.add_argument("--version", action="version", version=f"ELRIS2D_Web {__version__}")
     a = ap.parse_args(argv)
     if a.dir:
@@ -1060,11 +1076,11 @@ def main(argv: list[str] | None = None, on_ready=None) -> None:
     port, running = _pick_port(a.port)
     url = f"http://127.0.0.1:{port}"
     if running:                            # ikinci sunucu açma: çalışan programın sayfasını göster
-        print(f"ELRIS2D_Web zaten çalışıyor: {url}")
+        print(tr("ELRIS2D_Web zaten çalışıyor: {}", url))
         if not a.no_browser:
             webbrowser.open(url)
         return
-    print(f"ELRIS2D_Web {__version__} arayüzü: {url}   (kapatmak için Ctrl+C)")
+    print(tr("ELRIS2D_Web {} arayüzü: {}   (kapatmak için Ctrl+C)", __version__, url))
 
     def ready():
         for _ in range(300):
