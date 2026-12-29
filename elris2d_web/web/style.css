@@ -31,6 +31,7 @@ input:focus, select:focus, button:focus-visible { outline: 1px solid var(--acc);
   border-bottom: 1px solid var(--line); flex: none; }
 .brand { font-size: 15px; letter-spacing: .5px; margin-right: 6px; color: var(--fg2); }
 .brand b { color: var(--acc); }
+@media (max-width: 1360px) { #toolbar .lbl { display: none; } }   /* dar ekranda yalnız simge */
 .logo { color: var(--acc); }
 .brand { display: flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
 .logo-img { height: 34px; width: auto; display: block; }

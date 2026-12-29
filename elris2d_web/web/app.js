@@ -376,6 +376,9 @@ async function restoreSaved(sv) {
   try { r = await api(`/api/job/${sv.job}?since=0`); }
   catch (e) { log("Kayıtlı sonuç okunamadı: " + e.message, "w"); return; }
   if (!r.model || !r.history || !r.history.length) return;
+  if (sv.stale && r.keep && r.keep.length + (sv.mask || []).length !== S.data.n) {
+    log("Kayıtlı sonuç bu dosyanın eski içeriğine ait (veri sayısı farklı), yüklenmedi.", "w"); return;
+  }
   S.results.main = newResult("main");
   useResult("main");
   S.mask = new Set(sv.mask || []);
@@ -626,9 +629,22 @@ function blockAt(m, x, depth) {
 
 // ============================================================ veri ayıklama
 function updateMaskButtons() {
-  $("#btnResetMask").disabled = S.mask.size === 0;
+  $("#btnResetMask").disabled = $("#btnSaveCopy").disabled = S.mask.size === 0;
   $("#measInfo").textContent = S.data ? (S.mask.size ? `${S.data.n - S.mask.size}/${S.data.n} veri (${S.mask.size} çıkarıldı)` : `${S.data.n} veri`) : "";
   if (S.loadedPath) LS.set("mask:" + S.loadedPath, [...S.mask]);
+}
+// kalan veriler yeni bir .dat dosyasına (kaydetme penceresini sunucu açar)
+async function saveCopy() {
+  const b = $("#btnSaveCopy"); if (!S.data || !S.mask.size) return;
+  const cut = S.mask.size; b.disabled = true; status("Kaydetme penceresi açık…");
+  try {
+    const r = await api("/api/savecopy", { src: S.loadedPath, n: S.data.n, mask: [...S.mask] });
+    if (!r.path) return;
+    LS.set("mask:" + r.path, []);      // üzerine yazılan eski kopyanın ayıklaması yeni dosyaya uygulanmasın
+    log(`Kopya kaydedildi: ${r.path} (${r.n} veri, ${cut} çıkarıldı)`, "o");
+    await browse(S.dir);
+  } catch (e) { log("Kopya: " + e.message, "e"); }
+  finally { status("Hazır"); updateMaskButtons(); }
 }
 function trimBad() {
   const h = S.hist[S.iter]; if (!h || !S.keep) return;
@@ -1380,6 +1396,7 @@ function bind() {
   $("#btnSelClear").onclick = clearSelection;
   $("#btnEdit").onclick = () => { S.editing = !S.editing; $("#btnEdit").classList.toggle("on", S.editing); document.body.classList.toggle("editing", S.editing); };
   $("#btnTrim").onclick = trimBad;
+  $("#btnSaveCopy").onclick = saveCopy;
   $("#btnResetMask").onclick = () => { S.mask.clear(); updateMaskButtons(); drawAll(); };
   $("#btnSettings").onclick = () => { $("#settings").classList.toggle("hidden"); $("#splitR").style.display = $("#settings").classList.contains("hidden") ? "none" : ""; $("#btnSettings").classList.toggle("on"); redraw(); };
   $("#btnHelp").onclick = () => ($("#help").hidden = false);
