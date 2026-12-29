@@ -8,7 +8,7 @@ import os
 import numpy as np
 import pytest
 
-from elris2d_web.core.datfile import read_dat, geometric_factor
+from elris2d_web.core.datfile import read_dat, write_subset, geometric_factor
 from elris2d_web.core.fwd import Forward, make_model
 from elris2d_web.core.inversion import Inversion, InvOptions
 
@@ -130,6 +130,39 @@ def test_server_endpoints(survey, tmp_path):
     assert d["n"] == survey.n
     assert d["saved"] is None
     assert c.get("/").status_code == 200
+
+
+GENEL = (b"Genel \xfe IP\r\n1.0\r\n11\r\n0\r\nType of measurement (0=app. resistivity,1=resistance)\r\n0\r\n"
+         b"  4  \r\n0\r\n1\r\nChargeability\r\nmsec\r\n0.1,1.0\r\n"
+         b"4,0.0,0,3.0,0,1.0,0,2.0,0,100.10,5.0\r\n4,1.0,0,4.0,0,2.0,0,3.0,0,101.50,6.0\r\n\r\n"
+         b"4,2.0,0,5.0,0,3.0,0,4.0,0,102.00,7.0\r\n3,0.0,0,2.0,0,3.0,0,103.00,8.0\r\n"
+         b"Topography in separate list\r\n2\r\n2\r\n0.0,10.5\r\n5.0,11.5\r\n1\r\n0\r\n0\r\n")
+
+
+def test_save_copy(tmp_path):
+    """Ayıklanmış kopya: yalnız çıkarılan satırlar ve veri sayısı değişir, özgün dosyaya dokunulmaz."""
+    from elris2d_web import server
+    src, dst = tmp_path / "g.dat", tmp_path / "k.dat"
+    src.write_bytes(GENEL)
+    assert write_subset(str(src), str(dst), [1, 3]) == 2
+    beklenen = GENEL.replace(b"  4  \r\n", b"  2  \r\n")
+    for i in (1, 3):
+        beklenen = beklenen.replace([ln for ln in GENEL.split(b"\r\n") if ln.endswith((b",6.0", b",8.0"))][i // 2] + b"\r\n", b"")
+    assert dst.read_bytes() == beklenen and src.read_bytes() == GENEL
+    a, b = read_dat(str(src)), read_dat(str(dst))
+    np.testing.assert_array_equal(b.rho, a.rho[[0, 2]])
+    np.testing.assert_array_equal(b.ip, a.ip[[0, 2]])
+    np.testing.assert_array_equal(b.topo, a.topo)
+    c = server.app.test_client()
+    post = lambda **k: c.post("/api/savecopy", json={"src": str(src), "n": 4, "mask": [0], **k})
+    r = post(path=str(tmp_path / "yeni")).get_json()
+    assert r["path"].endswith("yeni.dat") and r["n"] == 3 and read_dat(r["path"]).n == 3
+    assert post(path=str(tmp_path / "yeni")).status_code == 409              # sessizce üzerine yazmaz
+    assert post(path=str(src)).status_code == 400                            # özgün dosya korunur
+    assert post(path=str(dst), mask=[0, 1, 2, 3]).status_code == 400
+    assert post(path=str(dst), mask=[9]).status_code == 400
+    assert post(path=str(dst), n=5).status_code == 409                       # dosya sonradan değişmiş
+    assert src.read_bytes() == GENEL and sorted(os.listdir(tmp_path)) == ["g.dat", "k.dat", "yeni.dat"]
 
 
 def test_result_save_and_reload(tmp_path):
