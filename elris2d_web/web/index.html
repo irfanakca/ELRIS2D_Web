@@ -124,7 +124,9 @@
       </div>
       <div id="bottomStrip">
         <div class="mini"><div class="mtitle">RMS hata (%)</div><canvas id="rmsChart"></canvas></div>
-        <div class="mini"><div class="mtitle">Veri uyumsuzluğu dağılımı (%)</div><canvas id="histChart"></canvas></div>
+        <div class="mini"><div class="mtitle mt-flex"><span class="mt-name" id="fitTitle" title="Ölçülen ve hesaplanan verilerin uyumu">Veri uyumu</span>
+          <span class="seg"><button data-fit="hist" title="Yüzde farkların dağılımı">Histogram</button><button data-fit="cross" title="Ölçülen – hesaplanan veri karşılaştırması (X)">Çapraz grafik</button></span>
+          <button id="btnXwin" class="mt-btn" title="Çapraz grafiği büyük pencerede aç">⤢</button></div><canvas id="histChart"></canvas></div>
         <div class="mini log"><div class="mtitle">Kayıt</div><div id="log"></div></div>
       </div>
     </section>
@@ -271,6 +273,12 @@
     <span id="stCursor"></span>
   </footer>
 
+  <!-- büyük çapraz grafik: sayfayı kapatmayan, sürüklenebilir pencere -->
+  <div id="xwin" hidden>
+    <div class="xw-head"><b>Ölçülen – hesaplanan</b><span class="xw-info" id="xwInfo"></span><button id="btnXclose" title="Kapat (Esc)">✕</button></div>
+    <canvas id="crossBig"></canvas>
+    <div class="xw-foot" id="xwHint"></div>
+  </div>
   <div id="tooltip"></div>
   <div id="help" class="modal" hidden>
     <div class="modal-body">
@@ -290,9 +298,10 @@
         <tr><td>T</td><td>Açık / koyu tema</td></tr>
         <tr><td>R</td><td>Renk ölçeğini ters çevir</td></tr>
         <tr><td>K</td><td>Kontur çizgilerini aç/kapat</td></tr>
+        <tr><td>X</td><td>Çapraz grafik penceresini aç/kapat</td></tr>
         <tr><td>Ctrl+O</td><td>Çalışma klasörü seç</td></tr>
       </table>
-      <p class="muted">Yapma kesitte ayıklama modunda noktalara tıklayarak veriyi çıkarın/geri alın; sürükleyerek dikdörtgen seçim yapabilirsiniz.</p>
+      <p class="muted">Yapma kesitte ayıklama modunda noktalara tıklayarak veriyi çıkarın/geri alın; sürükleyerek dikdörtgen seçim yapabilirsiniz. Çapraz grafikte de aynı şekilde ayıklanır.</p>
       <button onclick="document.getElementById('help').hidden=true">Kapat</button>
     </div>
   </div>

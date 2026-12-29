@@ -915,7 +915,7 @@ async function getGrid(key, x, z, v, log = true) {
 let drawSeq = 0;
 async function drawAll() {
   const seq = ++drawSeq;
-  if (!S.data) { ["#pMeas", "#pCalc", "#pModel"].forEach((id) => setupCanvas($(id + " canvas"))); drawRMS(); drawHist(); return; }
+  if (!S.data) { ["#pMeas", "#pCalc", "#pModel"].forEach((id) => setupCanvas($(id + " canvas"))); drawRMS(); drawFit(); return; }
   const vo = viewOpts();
   const dtype = document.querySelector("input[name=dtype]:checked").value;
   const mtype = document.querySelector("input[name=mtype]:checked").value;
@@ -936,7 +936,7 @@ async function drawAll() {
   await drawCalc(seq, vo, scD);
   if (seq !== drawSeq) return;
   await drawModel(seq, vo, mSc, mtype);
-  drawRMS(); drawHist();
+  drawRMS(); drawFit();
 }
 
 async function drawMeasured(seq, vo, sc, dtype) {
@@ -1199,6 +1199,192 @@ function drawHist() {
   ctx.fillText(`${big} veri > %${thr}`, w - pr, pt - 4);
 }
 
+// ============================================================ çapraz grafik (ölçülen – hesaplanan)
+// çizilecek veri: çözümde kullanılan ölçüler; IP seçiliyse ve çözülmüşse IP (son iterasyon)
+function crossData() {
+  const h = S.hist[S.iter]; if (!S.data || !h || !S.keep) return null;
+  const ip = document.querySelector("input[name=dtype]:checked").value === "ip" && S.data.ip;
+  if (ip && !(S.ip && S.ip.calc)) return { ip: true, missing: true, pts: [] };
+  const obs = ip ? S.data.ip : S.data.rho, calc = ip ? S.ip.calc : h.calc;
+  const pts = [];
+  S.keep.forEach((i, j) => { const o = obs[i], c = calc[j]; if (o !== null && c !== null && isFinite(o) && isFinite(c) && (ip || (o > 0 && c > 0))) pts.push([i, o, c]); });
+  // R²: 1:1 doğrusuna göre belirlilik katsayısı (özdirençte logaritmik değerlerle), çıkarılanlar hariç
+  const f = ip ? (v) => v : Math.log10, use = pts.filter((p) => !S.mask.has(p[0]));
+  const mean = use.reduce((s, p) => s + f(p[1]), 0) / use.length;
+  let ss = 0, st = 0; use.forEach((p) => { ss += (f(p[1]) - f(p[2])) ** 2; st += (f(p[1]) - mean) ** 2; });
+  return { ip: !!ip, pts, n: use.length, r2: use.length > 1 && st > 0 ? 1 - ss / st : NaN,
+    rms: ip ? `${fmtNum(S.ip.rms)} ${S.data.ip_unit || ""}`.trim() : fmtRms(h.rms), it: ip ? S.hist[S.hist.length - 1].it : h.it };
+}
+function logTicks(lo, hi) {   // lo, hi: log10
+  const pick = (ms) => { const o = []; for (let k = Math.floor(lo); k <= Math.ceil(hi); k++) for (const m of ms) { const v = m * Math.pow(10, k), l = Math.log10(v); if (l >= lo - 1e-9 && l <= hi + 1e-9) o.push(v); } return o; };
+  let t = hi - lo > 2.2 ? pick([1]) : pick([1, 2, 5]);
+  if (t.length < 3) t = pick([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  return t.length < 3 ? niceTicks(Math.pow(10, lo), Math.pow(10, hi), 4) : t;
+}
+function drawCross(cv, big) {
+  const { ctx, w, h } = setupCanvas(cv); cv._cross = null;
+  const D = crossData();
+  const msg = (t) => { ctx.fillStyle = css("--fg3"); ctx.font = "11px Segoe UI"; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(t, w / 2, h / 2, w - 10); };
+  if (big) $("#xwInfo").textContent = D && D.pts.length ? `RMS ${D.rms} · R² ${isFinite(D.r2) ? D.r2.toFixed(3) : "–"} · ${D.n} veri` : "";
+  if (!D) { if (S.data) msg("Ters çözümden sonra görünür"); return; }
+  if (D.missing) { msg("IP için hesaplanan veri yok"); return; }
+  if (!D.pts.length) { msg("Gösterilecek veri yok"); return; }
+  const f = D.ip ? (v) => v : Math.log10, g = D.ip ? (v) => v : (v) => Math.pow(10, v);
+  let lo = Infinity, hi = -Infinity; D.pts.forEach((p) => { const a = f(p[1]), b = f(p[2]); lo = Math.min(lo, a, b); hi = Math.max(hi, a, b); });
+  const m = Math.max((hi - lo) * 0.04, D.ip ? 1e-6 : 0.01); lo -= m; hi += m;
+  const pl = big ? 58 : 40, pr = big ? 16 : 8, pt = big ? 12 : 5, pb = big ? 40 : 17;
+  let pw = w - pl - pr, ph = h - pt - pb, x0 = pl, y0 = pt;
+  if (pw < 20 || ph < 20) return;
+  if (big) { const q = Math.min(pw, ph); x0 += (pw - q) / 2; y0 += (ph - q) / 2; pw = ph = q; }   // kare: 1:1 doğrusu 45°
+  const X = (v) => x0 + (f(v) - lo) / (hi - lo) * pw, Y = (v) => y0 + ph - (f(v) - lo) / (hi - lo) * ph;
+  ctx.font = (big ? 11 : 10) + "px Segoe UI"; ctx.lineWidth = 1;
+  const ticks = D.ip ? niceTicks(lo, hi, big ? 6 : 4) : logTicks(lo, hi);
+  const label = (list, pos, gap) => { let last = -1e9; return list.filter((v) => { const p = pos(v); if (Math.abs(p - last) < gap) return false; last = p; return true; }); };
+  ctx.strokeStyle = css("--line"); ctx.beginPath();
+  ticks.forEach((v) => { ctx.moveTo(X(v), y0); ctx.lineTo(X(v), y0 + ph); ctx.moveTo(x0, Y(v)); ctx.lineTo(x0 + pw, Y(v)); }); ctx.stroke();
+  ctx.fillStyle = css("--fg2"); ctx.textAlign = "center"; ctx.textBaseline = "top";
+  label(ticks, X, big ? 38 : 32).forEach((v) => ctx.fillText(fmtNum(v), X(v), y0 + ph + 4));
+  ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  label(ticks, Y, 13).forEach((v) => ctx.fillText(fmtNum(v), x0 - 5, Y(v)));
+  if (big) {
+    const u = D.ip ? `yüklenebilirlik (${S.data.ip_unit || ""})` : "görünür özdirenç (Ω·m)";
+    ctx.fillStyle = css("--fg"); ctx.font = "12px Segoe UI"; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+    ctx.fillText("Ölçülen " + u, x0 + pw / 2, y0 + ph + 33);
+    ctx.save(); ctx.translate(x0 - 44, y0 + ph / 2); ctx.rotate(-Math.PI / 2); ctx.fillText("Hesaplanan " + u, 0, 0); ctx.restore();
+  }
+  ctx.save(); ctx.beginPath(); ctx.rect(x0, y0, pw, ph); ctx.clip();
+  const thr = +$("#trimPct").value || 20, a = g(lo), b = g(hi);
+  if (!D.ip) {      // "Hatalıları çıkar" eşiği: hesaplanan = ölçülen · (1 ± eşik)
+    ctx.strokeStyle = css("--err"); ctx.setLineDash([5, 4]); ctx.beginPath();
+    for (const k of [1 + thr / 100, 1 - thr / 100]) if (k > 0) { ctx.moveTo(X(a), Y(a * k)); ctx.lineTo(X(b), Y(b * k)); }
+    ctx.stroke(); ctx.setLineDash([]);
+  }
+  ctx.strokeStyle = css("--fg2"); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(X(a), Y(a)); ctx.lineTo(X(b), Y(b)); ctx.stroke();
+  const r = big ? 2.6 : 1.7, acc = css("--acc"), err = css("--err"), off = css("--fg3"); let nbad = 0;
+  const out = [];
+  ctx.globalAlpha = 0.75;
+  for (const p of D.pts) {
+    if (S.mask.has(p[0])) { out.push(p); continue; }
+    const bad = !D.ip && Math.abs((p[2] - p[1]) / p[1] * 100) > thr; if (bad) nbad++;
+    ctx.fillStyle = bad ? err : acc; ctx.beginPath(); ctx.arc(X(p[1]), Y(p[2]), r, 0, 7); ctx.fill();
+  }
+  ctx.strokeStyle = off; ctx.lineWidth = 1.2; ctx.beginPath();      // çözümden sonra çıkarılanlar: çarpı
+  out.forEach((p) => { const x = X(p[1]), y = Y(p[2]), q = r + 0.6; ctx.moveTo(x - q, y - q); ctx.lineTo(x + q, y + q); ctx.moveTo(x + q, y - q); ctx.lineTo(x - q, y + q); });
+  ctx.stroke(); ctx.globalAlpha = 1; ctx.restore();
+  ctx.strokeStyle = css("--line2"); ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, y0 + 0.5, pw, ph);
+  const lines = big ? [`iterasyon ${D.it}`, D.ip ? "" : `${nbad} veri > %${thr}`, out.length ? `${out.length} çıkarıldı (×)` : ""]
+    : [`R² ${isFinite(D.r2) ? D.r2.toFixed(3) : "–"}`, D.ip ? "" : `${nbad} > %${thr}`];
+  ctx.fillStyle = css("--fg"); ctx.font = "11px Segoe UI"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+  lines.filter(Boolean).forEach((t, k) => ctx.fillText(t, x0 + 6, y0 + 4 + 14 * k));
+  cv._cross = { X, Y, pts: D.pts, x0, y0, pw, ph };
+}
+function drawFit() {
+  const cross = S.fitMode === "cross";
+  $("#histChart").classList.toggle("cross", cross);
+  if (cross) drawCross($("#histChart"), false); else { $("#histChart")._cross = null; drawHist(); }
+  if (!$("#xwin").hidden) drawCross($("#crossBig"), true);
+  markDatum(-1);
+}
+function setFitMode(m) {
+  S.fitMode = m === "cross" ? "cross" : "hist"; LS.set("fitMode", S.fitMode);
+  $$(".seg button[data-fit]").forEach((b) => b.classList.toggle("on", b.dataset.fit === S.fitMode));
+  drawFit();
+}
+function toggleXwin(show) {
+  const w = $("#xwin"); w.hidden = !show; if (!show) { markDatum(-1); $("#tooltip").style.display = "none"; return; }
+  const p = LS.get("xwin", null), W = Math.min(innerWidth * 0.96, (p && p.w) || 460), H = Math.min(innerHeight - $("#toolbar").offsetHeight, (p && p.h) || 520);
+  w.style.width = W + "px"; w.style.height = H + "px";
+  placeXwin(p ? p.x : innerWidth - W - ($("#settings").classList.contains("hidden") ? 24 : $("#settings").offsetWidth + 16), p ? p.y : innerHeight - H - 40);
+  updateXhint(); drawFit();
+}
+function placeXwin(x, y) {      // pencere ekranın dışında kalmasın, araç çubuğunu örtmesin
+  const w = $("#xwin");
+  w.style.left = Math.max(0, Math.min(innerWidth - w.offsetWidth, x)) + "px"; w.style.top = Math.max($("#toolbar").offsetHeight, Math.min(innerHeight - w.offsetHeight, y)) + "px";
+}
+function updateXhint() {
+  $("#xwHint").textContent = S.editing ? "Ayıklama: tıkla = çıkar / geri al · sürükle = alanı çıkar · Alt+sürükle = geri al"
+    : "Veriyi buradan çıkarmak için ✎ Veri ayıkla'yı açın (E)";
+}
+function crossNearest(C, px, py, maxd = 12) {
+  let best = -1, bd = maxd * maxd;
+  for (const p of C.pts) { const dx = C.X(p[1]) - px, dy = C.Y(p[2]) - py, q = dx * dx + dy * dy; if (q < bd) { bd = q; best = p[0]; } }
+  return best;
+}
+// i numaralı veriyi src dışındaki grafiklerde halka ile gösterir (i < 0: hepsini gizle)
+function markDatum(i, src) {
+  const list = ["#pMeas canvas", "#pCalc canvas", "#histChart", "#crossBig"].map((q) => $(q));
+  if (!S.rings) S.rings = list.map((c) => { const r = document.createElement("div"); r.className = "ring" + (c.id === "crossBig" ? " top" : ""); r.hidden = true; document.body.appendChild(r); return r; });
+  list.forEach((c, k) => {
+    let xy = null;
+    if (i >= 0 && c !== src && S.data && c.offsetParent) {
+      if (k < 2) { if (c._frame) xy = [c._frame.X(S.data.x[i]), c._frame.Y(S.data.depth[i])]; }
+      else if (c._cross) { const p = c._cross.pts.find((q) => q[0] === i); if (p) xy = [c._cross.X(p[1]), c._cross.Y(p[2])]; }
+    }
+    S.rings[k].hidden = !xy; if (!xy) return;
+    const b = c.getBoundingClientRect(); S.rings[k].style.left = b.left + xy[0] + "px"; S.rings[k].style.top = b.top + xy[1] + "px";
+  });
+}
+function datumText(i) {
+  const d = S.data, ab = d.abmn[i].map((v) => (v === null ? "∞" : fmtNum(v))), h = S.hist[S.iter];
+  let t = `A=${ab[0]} B=${ab[1]} M=${ab[2]} N=${ab[3]}\nρa ölçülen = ${fmtNum(d.rho[i])} Ω·m`;
+  if (d.ip) t += `\nIP = ${fmtNum(d.ip[i])} ${d.ip_unit}`;
+  if (h && S.keep) {
+    const j = S.keep.indexOf(i);
+    if (j >= 0) t += `\nρa hesaplanan = ${fmtNum(h.calc[j])}  (${((h.calc[j] - d.rho[i]) / d.rho[i] * 100).toFixed(1)} %)`;
+    if (j >= 0 && d.ip && S.ip && S.ip.calc) t += `\nIP hesaplanan = ${fmtNum(S.ip.calc[j])} ${d.ip_unit}`;
+  }
+  return t + (S.mask.has(i) ? "\n[çıkarıldı]" : "");
+}
+function setupCrossEvents() {
+  const tip = $("#tooltip");
+  for (const cv of [$("#histChart"), $("#crossBig")]) {
+    let drag = null;
+    const at = (ev) => { const r = cv.getBoundingClientRect(); return [ev.clientX - r.left, ev.clientY - r.top]; };
+    cv.addEventListener("mousemove", (ev) => {
+      const C = cv._cross; if (!C || !S.data) return;
+      const [px, py] = at(ev);
+      if (drag) { drag.x1 = px; drag.y1 = py; drawDragRect(cv, drag); return; }
+      const i = crossNearest(C, px, py); markDatum(i, cv);
+      tip.style.display = i >= 0 ? "block" : "none"; if (i < 0) return;
+      tip.textContent = `x=${fmtNum(S.data.x[i])}  z=${fmtNum(S.data.depth[i])}\n` + datumText(i);
+      tip.style.left = Math.min(ev.clientX + 14, innerWidth - tip.offsetWidth - 4) + "px"; tip.style.top = Math.min(ev.clientY + 12, innerHeight - tip.offsetHeight - 4) + "px";
+    });
+    cv.addEventListener("mouseleave", () => { tip.style.display = "none"; markDatum(-1); });
+    cv.addEventListener("mousedown", (ev) => {
+      if (!S.editing || !cv._cross || ev.button) return;
+      const [x, y] = at(ev); drag = { x0: x, y0: y, x1: x, y1: y, shot: null }; tip.style.display = "none"; ev.preventDefault();
+    });
+    window.addEventListener("mouseup", (ev) => {
+      if (!drag) return;
+      const C = cv._cross, d = drag; drag = null; if (!C) { drawFit(); return; }
+      if (Math.abs(d.x1 - d.x0) < 4 && Math.abs(d.y1 - d.y0) < 4) {
+        const i = crossNearest(C, d.x0, d.y0);
+        if (i >= 0) { S.mask.has(i) ? S.mask.delete(i) : S.mask.add(i); }
+      } else {
+        const [xa, xb] = [Math.min(d.x0, d.x1), Math.max(d.x0, d.x1)], [ya, yb] = [Math.min(d.y0, d.y1), Math.max(d.y0, d.y1)];
+        for (const p of C.pts) { const x = C.X(p[1]), y = C.Y(p[2]); if (x >= xa && x <= xb && y >= ya && y <= yb) ev.altKey ? S.mask.delete(p[0]) : S.mask.add(p[0]); }
+      }
+      updateMaskButtons(); drawFit(); drawAll();
+    });
+  }
+  // pencere: başlıktan sürükle, köşeden boyutlandır; yeri hatırlanır
+  const w = $("#xwin"), save = () => { if (!w.hidden) LS.set("xwin", { x: w.offsetLeft, y: w.offsetTop, w: w.offsetWidth, h: w.offsetHeight }); };
+  $(".xw-head").addEventListener("mousedown", (e) => {
+    if (e.target.closest("button")) return; e.preventDefault();
+    const dx = e.clientX - w.offsetLeft, dy = e.clientY - w.offsetTop;
+    const mv = (ev) => placeXwin(ev.clientX - dx, ev.clientY - dy);
+    const up = () => { window.removeEventListener("mousemove", mv); window.removeEventListener("mouseup", up); save(); };
+    window.addEventListener("mousemove", mv); window.addEventListener("mouseup", up);
+  });
+  w.addEventListener("mouseup", save);
+  new ResizeObserver(() => { if (!w.hidden) drawCross($("#crossBig"), true); }).observe($("#crossBig"));
+  window.addEventListener("resize", () => { if (!w.hidden) placeXwin(w.offsetLeft, w.offsetTop); });
+  $("#btnXwin").onclick = () => toggleXwin(w.hidden);
+  $("#btnXclose").onclick = () => toggleXwin(false);
+  $$(".seg button[data-fit]").forEach((b) => (b.onclick = () => setFitMode(b.dataset.fit)));
+  setFitMode(LS.get("fitMode", "hist"));
+}
+
 // ============================================================ etkileşim (imleç, ayıklama)
 function nearestDatum(F, px, py, maxd = 12) {
   const d = S.data; let best = -1, bd = maxd * maxd;
@@ -1224,13 +1410,9 @@ function setupPlotEvents() {
         const i = nearestDatum(F, px, py, 14);
         txt = `x=${fmtNum(x)}  z=${fmtNum(y)}`;
         if (i >= 0) {
-          const d = S.data, ab = d.abmn[i].map((v) => (v === null ? "∞" : fmtNum(v)));
-          txt += `\nA=${ab[0]} B=${ab[1]} M=${ab[2]} N=${ab[3]}\nρa ölçülen = ${fmtNum(d.rho[i])} Ω·m`;
-          if (d.ip) txt += `\nIP = ${fmtNum(d.ip[i])} ${d.ip_unit}`;
-          const h = S.hist[S.iter];
-          if (h && S.keep) { const j = S.keep.indexOf(i); if (j >= 0) txt += `\nρa hesaplanan = ${fmtNum(h.calc[j])}  (${((h.calc[j] - d.rho[i]) / d.rho[i] * 100).toFixed(1)} %)`; }
-          if (S.mask.has(i)) txt += "\n[çıkarıldı]";
+          txt += "\n" + datumText(i);
         }
+        markDatum(i, cv);
       } else if (cv._kind === "model" && S.model) {
         const dz = cv._depthOf(x, y), b = blockAt(S.model, x, dz);
         txt = `x=${fmtNum(x)}  ${topoFn() ? "kot=" + fmtNum(y) + "  derinlik=" + fmtNum(dz) : "derinlik=" + fmtNum(dz)}`;
@@ -1240,7 +1422,7 @@ function setupPlotEvents() {
       tip.textContent = txt; tip.style.display = txt ? "block" : "none";
       tip.style.left = ev.clientX + 14 + "px"; tip.style.top = ev.clientY + 12 + "px";
     });
-    cv.addEventListener("mouseleave", () => { tip.style.display = "none"; });
+    cv.addEventListener("mouseleave", () => { tip.style.display = "none"; markDatum(-1); });
     cv.addEventListener("mousedown", (ev) => {
       if (!S.editing || cv._kind !== "meas" || !S.data) return;
       const r = cv.getBoundingClientRect();
@@ -1394,7 +1576,7 @@ function bind() {
     log(`Harita / 3B: ${paths.length} hat ${sel.length ? "(seçili)" : "(klasördeki tümü)"} açıldı`, "o");
   };
   $("#btnSelClear").onclick = clearSelection;
-  $("#btnEdit").onclick = () => { S.editing = !S.editing; $("#btnEdit").classList.toggle("on", S.editing); document.body.classList.toggle("editing", S.editing); };
+  $("#btnEdit").onclick = () => { S.editing = !S.editing; $("#btnEdit").classList.toggle("on", S.editing); document.body.classList.toggle("editing", S.editing); updateXhint(); };
   $("#btnTrim").onclick = trimBad;
   $("#btnSaveCopy").onclick = saveCopy;
   $("#btnResetMask").onclick = () => { S.mask.clear(); updateMaskButtons(); drawAll(); };
@@ -1456,7 +1638,7 @@ function bind() {
     if (e.key === "F5" || (e.ctrlKey && e.key === "Enter")) { e.preventDefault(); runInversion(); return; }
     if (e.key === "Escape") {
       if (!$("#help").hidden || !$("#about").hidden) { $("#help").hidden = true; $("#about").hidden = true; return; }
-      if (S.batch && S.batch.running) stopBatch(); else if (S.running) stopInversion(); else if (S.sel.size) clearSelection();
+      if (S.batch && S.batch.running) stopBatch(); else if (S.running) stopInversion(); else if (!$("#xwin").hidden) toggleXwin(false); else if (S.sel.size) clearSelection();
       return;
     }
     if (e.ctrlKey && e.key.toLowerCase() === "o") { e.preventDefault(); pickWorkDir(); return; }
@@ -1466,10 +1648,12 @@ function bind() {
     else if (e.key === "s" || e.key === "S") $("#btnSettings").click();
     else if (e.key === "t" || e.key === "T") $("#btnTheme").click();
     else if (e.key === "r" || e.key === "R") $("#btnRevCmap").click();
+    else if (!e.ctrlKey && (e.key === "x" || e.key === "X")) toggleXwin($("#xwin").hidden);
     else if (e.key === "k" || e.key === "K") $("#btnContours").click();
     else if (e.key === "?") $("#help").hidden = false;
     else if (document.activeElement !== $("#fileList") && (e.key === "ArrowLeft" || e.key === "ArrowRight") && S.hist.length) { setIter(S.iter + (e.key === "ArrowRight" ? 1 : -1)); e.preventDefault(); }
   });
+  setupCrossEvents();
   new ResizeObserver(redraw).observe($("#plots"));
   new ResizeObserver(redraw).observe($("#bottomStrip"));
 }
