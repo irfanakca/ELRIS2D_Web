@@ -81,7 +81,7 @@ elris2d-web --dir samples
 * Ölçülen / hesaplanan yapma kesitler ve model; gerçek ölçek, duyarlılık maskesi,
   renk paletleri (ters çevrilebilir; EarthImager'ın 16 renkli skalası dahil), veri ve model için ayrı (oto/elle) renk ölçekleri,
   kesitlerin sağında dikey renk çubukları, değer etiketli kontur çizgileri
-* Veri ayıklama (tıkla/sürükle), hatalı veri çıkarma, ayıklanmış verinin `.dat` kopyasını kaydetme, XYZ / blok / veri dışa aktarma, PNG
+* Veri ayıklama (tıkla/sürükle), hatalı veri çıkarma, ölçülen–hesaplanan çapraz grafiği, ayıklanmış verinin `.dat` kopyasını kaydetme, XYZ / blok / veri dışa aktarma, PNG
 * Toplu ters çözüm: dosya listesinde Ctrl+tık / Shift+tık (ya da Ctrl+A) ile birden çok dosya
   seçilir, **▶ Seçilenleri çöz** hepsini aynı ayarlarla sırayla çözer ve her sonucu dosyanın yanına kaydeder
 * Model sıklığı (Model sekmesi): tek çarpanla (Seyrek … En sık, 0.5–4) katman kalınlığı, blok genişliği ve
