@@ -1603,10 +1603,7 @@ function bind() {
   $("#brand").onclick = openAbout;
   // pencerenin dışına tıklayınca kapan
   ["help", "about"].forEach((id) => $("#" + id).addEventListener("click", (e) => { if (e.target.id === id) e.target.hidden = true; }));
-  $("#btnTheme").onclick = () => {
-    const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-    document.documentElement.dataset.theme = t; LS.set("theme", t); drawAll();
-  };
+  bindThemeMenu(drawAll);
   const dd = $("#btnExport").parentElement;
   $("#btnExport").onclick = (e) => { e.stopPropagation(); dd.classList.toggle("open"); };
   document.addEventListener("click", () => dd.classList.remove("open"));
@@ -1654,7 +1651,7 @@ function bind() {
     if (typing) return;
     if (e.key === "e" || e.key === "E") $("#btnEdit").click();
     else if (e.key === "s" || e.key === "S") $("#btnSettings").click();
-    else if (e.key === "t" || e.key === "T") $("#btnTheme").click();
+    else if (e.key === "t" || e.key === "T") nextTheme(drawAll);
     else if (e.key === "r" || e.key === "R") $("#btnRevCmap").click();
     else if (!e.ctrlKey && (e.key === "x" || e.key === "X")) toggleXwin($("#xwin").hidden);
     else if (e.key === "k" || e.key === "K") $("#btnContours").click();
@@ -1667,7 +1664,6 @@ function bind() {
 }
 
 (async function main() {
-  document.documentElement.dataset.theme = LS.get("theme", "dark");
   loadView();
   let preset = LS.get("preset", "standard");
   if (!PRESETS[preset]) preset = "standard";   // eski sürümden kalan ad

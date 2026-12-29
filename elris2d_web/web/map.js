@@ -849,10 +849,7 @@ function bind() {
   $("#btnResetView").onclick = () => resetView(true);
   $("#btnPng").onclick = exportPng;
   $("#btnCsv").onclick = () => { if (G.vol) location.href = `/api/geo/export/${G.vol.id}?lang=${LANG}`; };
-  $("#btnTheme").onclick = () => {
-    const t = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-    document.documentElement.dataset.theme = t; LS.set("theme", t); gl3.slicesDirty = true; draw();
-  };
+  bindThemeMenu(() => { gl3.slicesDirty = true; draw(); });
   $("#cv2d").addEventListener("mousemove", readout);
   $("#cv2d").addEventListener("mouseleave", () => ($("#readout").textContent = ""));
   document.addEventListener("keydown", (e) => {
@@ -870,7 +867,6 @@ function bind() {
 }
 
 (async function main() {
-  document.documentElement.dataset.theme = LS.get("theme", "dark");
   $("#cCmap").innerHTML = Object.keys(COLORMAPS).map((k) => `<option value="${k}">${k}</option>`).join("");
   const view = LS.get("view", {});                     // ana sayfanın palet seçimi varsayılan olsun
   if (view.cmap && COLORMAPS[view.cmap]) $("#cCmap").value = view.cmap;

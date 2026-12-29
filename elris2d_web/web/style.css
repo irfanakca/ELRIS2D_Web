@@ -5,6 +5,11 @@
   --pt: rgba(0,0,0,.65); --elec: #e8e8e8; --plotbg: #15181d; --hl: #ffffff; --white: #fff;
   --mono: "Cascadia Mono", Consolas, monospace;
 }
+:root[data-theme="dim"] {
+  --bg: #2b3038; --bg2: #333942; --bg3: #3e4550; --line: #464e5a; --line2: #5b6472;
+  --fg: #e6e9ee; --fg2: #bac2ce; --fg3: #9ba5b4; --acc: #62a5ff; --acc2: #2f74d8;
+  --ok: #5ccb6e; --warn: #e3b04a; --err: #ff7f77; --sel: #36587f; --plotbg: #2b3038;
+}
 :root[data-theme="light"] {
   --bg: #f4f5f7; --bg2: #ffffff; --bg3: #eceef2; --line: #dde1e7; --line2: #c5ccd6;
   --fg: #1b2230; --fg2: #4b5567; --fg3: #7d8799; --acc: #2563eb; --acc2: #1d4ed8;
@@ -59,6 +64,9 @@ input:focus, select:focus, button:focus-visible { outline: 1px solid var(--acc);
 .dropdown.open .menu { display: block; }
 .menu a { display: block; padding: 6px 10px; border-radius: 4px; cursor: pointer; }
 .menu a:hover { background: var(--sel); }
+.dropdown .menu.right { left: auto; right: 0; min-width: 130px; }
+#themeMenu a::before { content: "✓"; display: inline-block; width: 18px; color: var(--acc); visibility: hidden; }
+#themeMenu a.on::before { visibility: visible; }
 .menu hr { border: 0; border-top: 1px solid var(--line2); margin: 4px 0; }
 
 #main { flex: 1; display: flex; min-height: 0; }

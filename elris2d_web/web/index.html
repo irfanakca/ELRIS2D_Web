@@ -41,7 +41,7 @@
     <div class="spacer"></div>
     <div class="tb-group">
       <button id="btnLang" title="Arayüz dili: Türkçe · English'e geç (sayfa yenilenir)">EN</button>
-      <button id="btnTheme" title="Açık / koyu tema (T)">◐ Tema</button>
+      <div class="dropdown"><button id="btnTheme" title="Tema seç (T: sıradaki tema)">◐ Tema</button><div class="menu right" id="themeMenu"><a data-theme="dark">Koyu</a><a data-theme="dim">Gri</a><a data-theme="light">Açık</a></div></div>
       <button id="btnSettings" class="toggle on" title="Ayarlar panelini aç/kapat (S)">⚙ Ayarlar</button>
       <button id="btnHelp" title="Kısayollar (?)">?</button>
       <button id="btnAbout" title="ELRIS2D_Web hakkında">ⓘ</button>
@@ -296,7 +296,7 @@
         <tr><td>E</td><td>Veri ayıklama modu</td></tr>
         <tr><td>← →</td><td>İterasyonlar arasında gezin (grafik üzerinde)</td></tr>
         <tr><td>S</td><td>Ayarlar paneli</td></tr>
-        <tr><td>T</td><td>Açık / koyu tema</td></tr>
+        <tr><td>T</td><td>Sıradaki tema (koyu, gri, açık)</td></tr>
         <tr><td>R</td><td>Renk ölçeğini ters çevir</td></tr>
         <tr><td>K</td><td>Kontur çizgilerini aç/kapat</td></tr>
         <tr><td>X</td><td>Çapraz grafik penceresini aç/kapat</td></tr>
@@ -332,6 +332,7 @@
 </div>
 <script src="colormaps.js"></script>
 <script src="i18n.js"></script>
+<script src="theme.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
