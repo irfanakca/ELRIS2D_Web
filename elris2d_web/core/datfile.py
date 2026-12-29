@@ -7,6 +7,7 @@ IP (yüklenebilirlik) ve ayrı liste halindeki topografya okunur.
 """
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass, field
 
@@ -43,6 +44,9 @@ class Survey:
     is_resistance: bool = False
     source: str = ""
     warnings: list = field(default_factory=list)
+    # dosyadaki yerler (0 tabanlı satır): veri sayısı satırı ve her ölçünün satırı; write_subset kullanır
+    count_line: int = -1
+    data_lines: list = field(default_factory=list)
 
     @property
     def n(self) -> int:
@@ -156,6 +160,7 @@ def read_dat(path: str) -> Survey:
         ndata = int(float(_tokens(nxt())[0]))
     else:
         ndata = int(float(_tokens(nxt())[0]))
+    count_line = pos - 1
     xtype = int(float(_tokens(nxt())[0]))
     has_ip = int(float(_tokens(nxt())[0])) == 1
     ip_unit = ""
@@ -168,8 +173,10 @@ def read_dat(path: str) -> Survey:
     Z = np.zeros((ndata, 4))
     rho = np.zeros(ndata)
     ipv = np.zeros(ndata) if has_ip else None
+    data_lines = []
     for i in range(ndata):
         t = [float(v) for v in _tokens(nxt())]
+        data_lines.append(pos - 1)
         if arr == 11:
             ne = int(t[0])
             coords = t[1:1 + 2 * ne]
@@ -234,12 +241,38 @@ def read_dat(path: str) -> Survey:
                ax=A[:, 0], bx=A[:, 1], mx=A[:, 2], nx=A[:, 3],
                az=Z[:, 0], bz=Z[:, 1], mz=Z[:, 2], nz=Z[:, 3],
                rho=rho, ip=ipv, ip_unit=ip_unit, topo=topo,
-               is_resistance=is_res, source=path, warnings=warnings)
+               is_resistance=is_res, source=path, warnings=warnings,
+               count_line=count_line, data_lines=data_lines)
     # Genel dizilimde z yüzeyde 0 kabul; topografya varsa yükseklik ayrıca uygulanır.
     if is_res:
         k_geo = geometric_factor(s)
         s.rho = s.rho * k_geo
     return s
+
+
+def write_subset(src: str, dst: str, removed) -> int:
+    """``src`` dosyasının ``removed`` (0 tabanlı ölçü sıraları) dışında kalan verilerle kopyasını yazar.
+
+    Yalnız çıkarılan ölçü satırları silinir ve veri sayısı düzeltilir; başlık, IP, topografya, sayı
+    biçimi ve satır sonları aynen kalır. Kalan veri sayısını döndürür."""
+    s = read_dat(src)
+    removed = {int(i) for i in removed}
+    if any(not 0 <= i < s.n for i in removed):
+        raise ValueError("çıkarılan veriler dosyayla uyuşmuyor")
+    left = s.n - len(removed)
+    if left < 1:
+        raise ValueError("bütün veriler çıkarılmış")
+    if os.path.exists(dst) and os.path.samefile(src, dst):
+        raise ValueError("özgün veri dosyasının üzerine yazılmaz; başka bir ad seçin")
+    with open(src, "r", encoding="latin-1", newline="") as fh:      # newline="": satır sonları korunur
+        lines = list(fh)
+    lines[s.count_line] = re.sub(r"[^,\s]+", str(left), lines[s.count_line], count=1)
+    drop = {s.data_lines[i] for i in removed}
+    tmp = dst + ".tmp"
+    with open(tmp, "w", encoding="latin-1", newline="") as fh:
+        fh.writelines(ln for k, ln in enumerate(lines) if k not in drop)
+    os.replace(tmp, dst)
+    return left
 
 
 def _snap(A: np.ndarray, tol: float) -> np.ndarray:
