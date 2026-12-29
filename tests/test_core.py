@@ -8,6 +8,7 @@ import os
 import numpy as np
 import pytest
 
+from elris2d_web import i18n
 from elris2d_web.core.datfile import read_dat, write_subset, geometric_factor
 from elris2d_web.core.fwd import Forward, make_model
 from elris2d_web.core.inversion import Inversion, InvOptions
@@ -246,3 +247,55 @@ def test_quit_and_port_choice(monkeypatch):
         assert p != s.port and not running
     finally:
         s.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def _turkish():
+    i18n.set_lang("tr")
+    yield
+    i18n.set_lang("tr")
+
+
+def _page_strings():
+    """Arayüzde çevrilen metinler: T("…") / T`…` anahtarları ve HTML yazıları."""
+    import html
+    import json
+    import re
+    web = os.path.join(os.path.dirname(i18n.__file__), "web")
+    read = lambda f: open(os.path.join(web, f), encoding="utf-8").read()
+    src = read("i18n.js")
+    d = dict(json.loads("[" + m + "]") for m in re.findall(r'^  (".*?(?<!\\)": ".*"),$', src, re.M)
+             for m in [m.replace('": "', '", "', 1)])
+    keys = [json.loads(q) for f in ("app.js", "map.js") for q in re.findall(r'\bT\(("(?:[^"\\]|\\.)*")\)', read(f))]
+    for f in ("index.html", "map.html"):
+        t = re.sub(r"<!--.*?-->|<script.*?</script>", "", read(f), flags=re.S)
+        keys += [" ".join(html.unescape(x).split()) for x in re.findall(r">([^<>]+)<", t)]
+        keys += [html.unescape(x) for x in re.findall(r'(?:title|placeholder)="([^"]+)"', t)]
+    return d, keys
+
+
+def test_translations_complete():
+    """Türkçe harf içeren her metnin İngilizcesi var ve yer tutucular aynı."""
+    import re
+    d, keys = _page_strings()
+    for k, v in d.items():
+        assert (k[:len(k) - len(k.lstrip())], k[len(k.rstrip()):]) == (v[:len(v) - len(v.lstrip())], v[len(v.rstrip()):]), k
+    d = {" ".join(k.split()): v for k, v in d.items()}
+    tr_chars = set("çğışÇĞİŞ")
+    missing = sorted({k for k in keys if set(k) & tr_chars and " ".join(k.split()) not in d and k != "İrfan Akca"})
+    assert len(d) > 400 and not missing, missing
+    for k, v in list(d.items()) + list(i18n.EN.items()):
+        assert sorted(re.findall(r"\{[^}]*\}", k)) == sorted(re.findall(r"\{[^}]*\}", v)), k
+        assert not set(v) & tr_chars, v
+
+
+def test_server_language(tmp_path):
+    from elris2d_web.server import app
+    c = app.test_client()
+    n = write_wenner(tmp_path / "a.dat")
+    p = str(tmp_path / "yok")
+    en, tr_ = {"X-Lang": "en"}, {"X-Lang": "tr"}
+    assert c.get("/api/browse", query_string={"path": p}, headers=en).get_json()["error"].startswith("Folder not found")
+    assert c.get("/api/browse", query_string={"path": p}, headers=tr_).get_json()["error"].startswith("Klasör bulunamadı")
+    assert n > 0 and i18n.lang == "tr"
+
