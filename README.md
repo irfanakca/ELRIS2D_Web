@@ -97,7 +97,7 @@ elris2d-web --dir samples
 * Dosya listesi doğal sıralı (a1, a2 … a9, a10). RES2DINV veri dosyası olmayan `.dat` dosyaları
   (model çıktıları `*_modres.dat`, RES3DINV dosyaları vb.) gizlenir; sayıları listenin altında görünür
 * Türkçe ve İngilizce arayüz: sağ üstteki **EN / TR** düğmesi dili değiştirir (*the interface is available in English*)
-* Açık / koyu tema, klavye kısayolları
+* Koyu, gri ve açık tema, klavye kısayolları
 
 Henüz desteklenmeyenler: kuyu (borehole) verileri, ekvatoryal dipol-dipol.
 
