@@ -21,7 +21,7 @@ from flask import Flask, jsonify, request, send_from_directory, Response
 from scipy.interpolate import griddata
 
 from . import __version__, __date__
-from .core.datfile import read_dat, median_depth, ARRAY_NAMES
+from .core.datfile import read_dat, write_subset, median_depth, ARRAY_NAMES
 from .core.inversion import Inversion, InvOptions
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -495,6 +495,39 @@ def load():
     p["name"] = os.path.basename(path)
     p["saved"] = _load_result(path)   # kayıtlı ters çözüm sonucu (varsa)
     return jsonify(p)
+
+
+@app.post("/api/savecopy")
+def save_copy():
+    """Ayıklanmış verinin .dat kopyasını yazar. ``path`` verilmezse kaydetme penceresi açılır."""
+    js = request.json
+    src, mask = js["src"], js.get("mask", [])
+    base, ext = os.path.splitext(os.path.basename(src))
+    ext = ext or ".dat"
+    try:
+        if read_dat(src).n != js.get("n"):
+            return jsonify({"error": "veri dosyası açıldıktan sonra değişmiş; dosyayı yeniden açın"}), 409
+    except Exception as e:
+        return jsonify({"error": f"Okunamadı: {e}"}), 400
+    path = js.get("path")
+    if not path:
+        r = _native_dialog("asksaveasfilename", os.path.dirname(src), title="Ayıklanmış verinin kopyasını kaydet",
+                           defaultextension=ext, initialfile=f"{base}_ayiklanmis{ext}",
+                           filetypes=[("Veri dosyası", "*.dat")])
+        if "error" in r:
+            return jsonify({"error": "Kaydetme penceresi açılamadı: " + r["error"]}), 500
+        path = r.get("path")
+        if not path:
+            return jsonify({"path": None})
+    if not path.lower().endswith(DATA_EXT):
+        path += ".dat"
+        if os.path.exists(path):          # pencere bu adı sormadı: sessizce üzerine yazma
+            return jsonify({"error": f"{os.path.basename(path)} zaten var; adı uzantısıyla birlikte seçin"}), 409
+    try:
+        n = write_subset(src, path, mask)
+    except (OSError, ValueError) as e:
+        return jsonify({"error": f"kaydedilemedi: {e}"}), 400
+    return jsonify({"path": path, "n": n})
 
 
 # ---------------------------------------------------------------- ters çözüm
