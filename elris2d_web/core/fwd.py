@@ -28,6 +28,7 @@ from .fastlapack import pbtrf_lower, pbtrs_lower, BACKEND as LAPACK_BACKEND
 from scipy.special import k0e, k1e, roots_laguerre, roots_legendre
 
 from .datfile import Survey, median_depth
+from ..i18n import tr
 
 NTHREADS = max(1, min(8, (os.cpu_count() or 2)))
 
@@ -578,7 +579,7 @@ class Forward:
                 Spair += self.w[ik] * self._block_products(ik, U)
         V = self._voltages(phi)
         if self._V0 is None:
-            raise RuntimeError("Önce homojen referans hesaplanmalı (calibrate).")
+            raise RuntimeError(tr("Önce homojen referans hesaplanmalı (calibrate)."))
         rho_a = self.rho0 * V / self._V0
         if not jacobian:
             return rho_a, None

@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 
 import numpy as np
+from ..i18n import tr
 
 ARRAY_NAMES = {
     1: "Wenner", 2: "Pol-pol", 3: "Dipol-dipol", 4: "Wenner-beta",
@@ -54,7 +55,7 @@ class Survey:
 
     @property
     def array_name(self) -> str:
-        return ARRAY_NAMES.get(self.array, f"Tip {self.array}")
+        return tr(ARRAY_NAMES[self.array]) if self.array in ARRAY_NAMES else tr("Tip {}", self.array)
 
     def electrodes(self) -> np.ndarray:
         """Tekil elektrot konumları (x, z), uzak elektrotlar hariç."""
@@ -108,7 +109,7 @@ def _standard_geometry(arr: int, x: float, a: float, n: float, xtype: int):
     elif arr == 7:  # Wenner-Schlumberger: A (na) M (a) N (na) B
         e = [0, 2 * n * a + a, n * a, n * a + a]
     else:
-        raise ValueError(f"Desteklenmeyen dizilim tipi: {arr}")
+        raise ValueError(tr("Desteklenmeyen dizilim tipi: {}", arr))
     e = np.array(e, dtype=float)
     if xtype == 1:
         span = np.nanmax(e) - np.nanmin(e)
@@ -130,7 +131,7 @@ def read_dat(path: str) -> Survey:
             pos += 1
             if s.strip():
                 return s
-        raise ValueError("Beklenmeyen dosya sonu")
+        raise ValueError(tr("Beklenmeyen dosya sonu"))
 
     title = nxt().strip().strip('"').replace('"\t"', " ").replace('"', "")
     unit = float(_tokens(nxt())[0])
@@ -138,9 +139,9 @@ def read_dat(path: str) -> Survey:
     warnings: list[str] = []
     is_res = False
     if arr in (12, 13):
-        raise ValueError("Kuyu (borehole) verileri henüz desteklenmiyor.")
+        raise ValueError(tr("Kuyu (borehole) verileri henüz desteklenmiyor."))
     if arr == 8:
-        raise ValueError("Ekvatoryal dipol-dipol (3B geometri) henüz desteklenmiyor.")
+        raise ValueError(tr("Ekvatoryal dipol-dipol (3B geometri) henüz desteklenmiyor."))
     # "Remote electrodes included" bloğu (pol-pol / pol-dipol uzak elektrot konumları)
     if pos < len(lines) and "remote" in lines[pos].lower():
         nxt()
@@ -149,8 +150,9 @@ def read_dat(path: str) -> Survey:
             if "geometric" in s.lower():
                 exact = "exact" in s.lower()
                 break
-        warnings.append("Uzak elektrot(lar) sonsuzda kabul edildi" +
-                        (" (dosyada tam geometrik faktör kullanılmış; uzak elektrot yakınsa küçük sapma olabilir)." if exact else "."))
+        warnings.append(tr("Uzak elektrot(lar) sonsuzda kabul edildi (dosyada tam geometrik faktör kullanılmış; "
+                           "uzak elektrot yakınsa küçük sapma olabilir).") if exact
+                        else tr("Uzak elektrot(lar) sonsuzda kabul edildi."))
     if arr == 11:
         _sub = nxt()  # alt tip
         s = nxt()
@@ -191,7 +193,7 @@ def read_dat(path: str) -> Survey:
             elif ne == 2:  # C1 P1
                 order = [0, None, 1, None]
             else:
-                raise ValueError(f"Satır {i + 1}: elektrot sayısı {ne}")
+                raise ValueError(tr("Satır {}: elektrot sayısı {}", i + 1, ne))
             for j, o in enumerate(order):
                 if o is not None:
                     A[i, j] = xs[o]
@@ -227,12 +229,12 @@ def read_dat(path: str) -> Survey:
                 if pts:
                     topo = np.array(pts)
                     if flag != 2:
-                        warnings.append("Topografya tipi 1 (eğim boyunca mesafe) yaklaşık olarak işlendi.")
+                        warnings.append(tr("Topografya tipi 1 (eğim boyunca mesafe) yaklaşık olarak işlendi."))
     except (ValueError, IndexError):
         topo = None  # topografya bölümü yok ya da farklı içerik
 
     if is_res:
-        warnings.append("Veriler direnç (Ohm) olarak verilmiş; geometrik faktörle görünür özdirence çevrilecek.")
+        warnings.append(tr("Veriler direnç (Ohm) olarak verilmiş; geometrik faktörle görünür özdirence çevrilecek."))
 
     # Yuvarlama kaynaklı neredeyse çakışık elektrotları birleştir (tol = 0.01 a)
     A = _snap(A, 0.01 * unit)
@@ -258,12 +260,12 @@ def write_subset(src: str, dst: str, removed) -> int:
     s = read_dat(src)
     removed = {int(i) for i in removed}
     if any(not 0 <= i < s.n for i in removed):
-        raise ValueError("çıkarılan veriler dosyayla uyuşmuyor")
+        raise ValueError(tr("çıkarılan veriler dosyayla uyuşmuyor"))
     left = s.n - len(removed)
     if left < 1:
-        raise ValueError("bütün veriler çıkarılmış")
+        raise ValueError(tr("bütün veriler çıkarılmış"))
     if os.path.exists(dst) and os.path.samefile(src, dst):
-        raise ValueError("özgün veri dosyasının üzerine yazılmaz; başka bir ad seçin")
+        raise ValueError(tr("özgün veri dosyasının üzerine yazılmaz; başka bir ad seçin"))
     with open(src, "r", encoding="latin-1", newline="") as fh:      # newline="": satır sonları korunur
         lines = list(fh)
     lines[s.count_line] = re.sub(r"[^,\s]+", str(left), lines[s.count_line], count=1)

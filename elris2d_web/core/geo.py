@@ -35,6 +35,7 @@ import re
 from dataclasses import dataclass, field
 
 import numpy as np
+from ..i18n import tr
 
 _NUM = re.compile(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?")
 
@@ -93,10 +94,10 @@ def read_loc(path: str) -> LineLocation:
             if len(nums) >= 2:
                 rows.append(_en_order(np.array(nums[-2:])))
     if len(rows) < 2:
-        raise ValueError(f"{os.path.basename(path)}: en az iki koordinat satırı gerekli ({len(rows)} bulundu)")
+        raise ValueError(tr("{}: en az iki koordinat satırı gerekli ({} bulundu)", os.path.basename(path), len(rows)))
     P = np.array(rows, float)
     if np.allclose(P[0], P[-1]):
-        raise ValueError(f"{os.path.basename(path)}: hattın başı ve sonu aynı nokta")
+        raise ValueError(tr("{}: hattın başı ve sonu aynı nokta", os.path.basename(path)))
     return LineLocation(P, path)
 
 
@@ -213,7 +214,7 @@ def build_volume(lines: list[LineGrid], *, depths=None, n_levels=20, step=None,
                  halfwidth=None, max_cells=200 * 200) -> Volume:
     from scipy.interpolate import griddata
     if not lines:
-        raise ValueError("hacim için en az bir hat gerekli")
+        raise ValueError(tr("hacim için en az bir hat gerekli"))
     zmax = min(float(l.depth[-1]) for l in lines) if len(lines) > 1 else float(lines[0].depth[-1])
     if depths is None:
         depths = np.linspace(zmax / n_levels, zmax, n_levels)
@@ -297,15 +298,15 @@ def load_volume(path: str) -> tuple[Volume, dict]:
             meta = json.loads(str(f["meta"][()]))
             x, y, z, v = (np.asarray(f[k], float) for k in ("x", "y", "z", "log10"))
         if meta.get("format") != VOLUME_FORMAT:
-            raise ValueError("biçim adı farklı")
+            raise ValueError(tr("biçim adı farklı"))
         if not (x.ndim == y.ndim == z.ndim == 1 and v.shape == (len(z), len(y), len(x)) and v.size):
-            raise ValueError("dizi boyutları uyuşmuyor")
+            raise ValueError(tr("dizi boyutları uyuşmuyor"))
         traces = [(str(t["name"]), np.asarray(t["xy"], float).reshape(-1, 2)) for t in meta.pop("traces", [])]
         return Volume(x, y, z, v, traces, float(meta.get("halfwidth", 0.0))), meta
     except OSError:
         raise
     except Exception as e:                      # zip/JSON/anahtar hataları: tek anlaşılır ileti
-        raise ValueError(f"{os.path.basename(path)} geçerli bir ELRIS2D_Web hacim dosyası değil ({e})") from e
+        raise ValueError(tr("{} geçerli bir ELRIS2D_Web hacim dosyası değil ({})", os.path.basename(path), e)) from e
 
 
 # ---------------------------------------------------------------- izoyüzey

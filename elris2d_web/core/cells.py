@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.spatial import Delaunay, Voronoi, cKDTree
+from ..i18n import tr
 
 KINDS = ("rect", "voronoi", "triangle")
 _SEED = 20251   # sabit -> aynı ayarlarla her zaman aynı hücreler
@@ -72,7 +73,7 @@ def build_cells(kind: str, x0: float, x1: float, layer_depths: np.ndarray, unit:
     """density d: yüzey hücre boyutu 1/d, derinlikle büyüme 1/d kat (katmanlar
     make_model'de zaten 1/d inceltilmiş ve büyümesi √d yavaşlatılmış gelir)."""
     if kind not in ("voronoi", "triangle"):
-        raise ValueError(f"hücre tipi {kind!r} desteklenmiyor")
+        raise ValueError(tr("hücre tipi {!r} desteklenmiyor", kind))
     d = max(float(density or 1.0), 1e-3)
     layer_depths = np.asarray(layer_depths, float)
     zb = float(layer_depths[-1])

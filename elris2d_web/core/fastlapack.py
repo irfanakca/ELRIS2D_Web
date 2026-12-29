@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 from scipy.linalg.lapack import dpbtrf as _sp_dpbtrf, dpbtrs as _sp_dpbtrs
+from ..i18n import tr
 
 NTHREADS = max(1, min(24, os.cpu_count() or 2))
 _pool = ThreadPoolExecutor(NTHREADS)
@@ -122,14 +123,14 @@ def pbtrf_lower(ab: np.ndarray) -> np.ndarray:
     if not _lib:
         c, info = _sp_dpbtrf(ab, lower=1, overwrite_ab=1)
         if info != 0:
-            raise np.linalg.LinAlgError(f"Cholesky başarısız (info={info})")
+            raise np.linalg.LinAlgError(tr("Cholesky başarısız (info={})", info))
         return c
     ab = np.asfortranarray(ab)
     kd1, n = ab.shape
     info = ctypes.c_int(0)
     _trf(b"L", _ip(n), _ip(kd1 - 1), ab.ctypes.data_as(_D), _ip(kd1), ctypes.byref(info), 1)
     if info.value != 0:
-        raise np.linalg.LinAlgError(f"Cholesky başarısız (info={info.value}); model değerlerini kontrol edin.")
+        raise np.linalg.LinAlgError(tr("Cholesky başarısız (info={}); model değerlerini kontrol edin.", info.value))
     return ab
 
 
@@ -157,7 +158,7 @@ def pbtrs_lower(cb: np.ndarray, B: np.ndarray, nthreads: int | None = None) -> n
 
     infos = list(_pool.map(work, range(nth)))
     if any(infos):
-        raise np.linalg.LinAlgError("Bantlı çözüm başarısız")
+        raise np.linalg.LinAlgError(tr("Bantlı çözüm başarısız"))
     return B
 
 
