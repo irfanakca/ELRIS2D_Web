@@ -57,3 +57,6 @@ button.wide { width: 100%; margin-top: 6px; }
   border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; pointer-events: none; }
 .readout:empty { display: none; }
 #sliceBtns button { flex: 1; font-size: 12px; padding: 3px 6px; }
+.band-rows { display: grid; grid-template-columns: 34px 1fr 74px; gap: 4px 8px; align-items: center; margin: 4px 0; }
+.band-rows input { width: 100%; min-width: 0; }
+#d3Ctl .sub3 { border-top: 1px solid var(--line); padding-top: 7px; margin-top: 8px; }

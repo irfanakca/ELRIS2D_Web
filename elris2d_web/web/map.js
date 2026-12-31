@@ -38,11 +38,12 @@ const G = {
   vol: null,          // sunucudan gelen hacim
   k: 0, mode: "one", view: "slices", play: null,
   cam2: { z: 1, cx: null, cy: null }, fast: false,   // dilim penceresi
+  shell: { band: null, box: null },
   iso: [],            // {level, tris: Float32Array}
   cam: { yaw: -0.6, pitch: 0.55, dist: 1, tx: 0, ty: 0, tz: 0 },
 };
 const OPT_IDS = ["gX", "gY", "gAz", "gSp", "gSide", "oLevels", "oZmax", "oStep", "oHw", "cCmap", "cRev", "cN", "cMin", "cMax", "sPale",
-  "sShowLines", "sNames", "sGrid", "sCont", "sContLab", "sContEv", "isoVals", "isoAlpha", "xOn", "yOn", "zOn", "vex", "dBox"];
+  "sShowLines", "sNames", "sGrid", "sCont", "sContLab", "sContEv", "isoOn", "isoVals", "isoAlpha", "bandOn", "bandLo", "bandHi", "bandAlpha", "xOn", "yOn", "zOn", "boxOn", "sectAlpha", "vex", "dBox"];
 function saveOpts() { const o = {}; OPT_IDS.forEach((id) => { const e = $("#" + id); o[id] = e.type === "checkbox" ? e.checked : e.value; }); LS.set("geo.opts", o); }
 function loadOpts() { const o = LS.get("geo.opts", {}); OPT_IDS.forEach((id) => { if (id in o) { const e = $("#" + id); if (e.type === "checkbox") e.checked = o[id]; else e.value = o[id]; } }); }
 
@@ -124,7 +125,7 @@ async function showVolume(v) {
   v.arr = b64f32(v.data); delete v.data; v.cov = v.cover ? b64f32(v.cover) : null; delete v.cover;
   G.cam2 = { z: 1, cx: null, cy: null }; sliceCache.clear(); slicePx = 0;
   $("#btnGif").disabled = $("#btnFit").disabled = false; $("#sPale").disabled = !v.cov;
-  G.vol = v; G.iso = []; G.k = Math.min(G.k, v.nz - 1);
+  G.vol = v; G.iso = []; G.shell = { band: null, box: null }; G.k = Math.min(G.k, v.nz - 1);
   $("#sliceK").max = v.nz - 1; $("#sliceK").value = G.k;
   $("#btnPng").disabled = false; $("#btnCsv").disabled = false; $("#btnSaveVol").disabled = false;
   const W = (v.nx - 1) * v.step, H = (v.ny - 1) * v.step;
@@ -139,7 +140,13 @@ async function showVolume(v) {
   status(T("Hazır") + (v.skipped.length ? T` · atlanan: ${v.skipped.join("; ")}` : ""));
   resetView(false);
   gl3.slicesDirty = true; gl3.geomDirty = true;
+  // dolu düğümlerin sınırları: kesit sürgüleri hacmin en dış yüzeylerine kadar gider
+  v.fr = [v.nx, -1, v.ny, -1, v.nz, -1];
+  for (let k = 0, q = 0; k < v.nz; k++) for (let j = 0; j < v.ny; j++) for (let i = 0; i < v.nx; i++, q++) if (isFinite(v.arr[q])) [i, j, k].forEach((t, a) => { v.fr[2 * a] = Math.min(v.fr[2 * a], t); v.fr[2 * a + 1] = Math.max(v.fr[2 * a + 1], t); });
+  if (v.fr[1] < 0) v.fr = [0, v.nx - 1, 0, v.ny - 1, 0, v.nz - 1];
+  syncBand();
   await loadIso();
+  await Promise.all([loadShell("band"), loadShell("box")]);
   draw();
 }
 // ---- hacmi kaydet / aç (.elris3d)
@@ -147,7 +154,7 @@ const baseName = (p) => p.split(/[\\/]/).pop();
 const dirName = (p) => p.replace(/[\\/][^\\/]*$/, "");
 // dosyayla birlikte saklanan görünüm ayarları (hat/ızgara seçenekleri değil)
 const VIEW_IDS = ["cCmap", "cRev", "cN", "cMin", "cMax", "sPale", "sShowLines", "sNames",
-  "sGrid", "sCont", "sContLab", "sContEv", "isoVals", "isoAlpha", "xOn", "yOn", "zOn", "xPos", "yPos", "zPos", "vex", "dBox"];
+  "sGrid", "sCont", "sContLab", "sContEv", "isoOn", "isoVals", "isoAlpha", "bandOn", "bandLo", "bandHi", "bandAlpha", "xOn", "yOn", "zOn", "boxOn", "sectAlpha", "xPos", "yPos", "zPos", "vex", "dBox"];
 function viewState() {
   const o = {}; VIEW_IDS.forEach((id) => { const e = $("#" + id); o[id] = e.type === "checkbox" ? e.checked : e.value; });
   return { opts: o, k: G.k };
@@ -492,7 +499,8 @@ function drawSliceView(ctx, W, H, cur, mode, cam, res) {
     axesFor(ctx, P);
     ctx.fillStyle = css("--fg"); ctx.font = "600 13px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
     ctx.fillText(T`Derinlik ${fmt(v.depths[cur])} m`, P.x0, 10);
-    drawColorbar(ctx, sc, W - 96, P.y0, P.h);
+    const hb = Math.max(P.h, Math.min(H - 84, 260));             // alçak panelde de okunur boyda, panelle ortalı
+    drawColorbar(ctx, sc, W - 96, P.y0 + (P.h - hb) / 2, hb);
     return P;
   }
   const n = v.nz, Wm = (v.nx - 1) * v.step || 1, Hm = (v.ny - 1) * v.step || 1;
@@ -509,7 +517,7 @@ function drawSliceView(ctx, W, H, cur, mode, cam, res) {
     ctx.fillStyle = k === cur ? css("--acc") : css("--fg2"); ctx.font = "11px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
     ctx.fillText(`${fmt(v.depths[k])} m`, P.x0, P.y0 - 2);
   }
-  drawColorbar(ctx, sc, W - 96, 20, Math.min(H - 40, 360));
+  const hb = Math.min(H - 40, 360); drawColorbar(ctx, sc, W - 96, (H - hb) / 2, hb);
   return null;
 }
 // ---- dilimlerde yakınlaştırma / kaydırma / sığdırma
@@ -614,7 +622,14 @@ function initGL() {
     "void main(){ float d=abs(dot(normalize(vn),L)); gl_FragColor=vec4(c*(0.35+0.65*d),a); }");
   gl3.progs.tex = mk(
     "attribute vec3 p; attribute vec2 uv; uniform mat4 M; varying vec2 t; void main(){ t=uv; gl_Position=M*vec4(p,1.0); }",
-    "precision mediump float; varying vec2 t; uniform sampler2D s; void main(){ vec4 c=texture2D(s,t); if(c.a<0.5) discard; gl_FragColor=vec4(c.rgb,1.0); }");
+    "precision mediump float; varying vec2 t; uniform sampler2D s; uniform float a; void main(){ vec4 c=texture2D(s,t); if(c.a<0.5) discard; gl_FragColor=vec4(c.rgb,a); }");
+  const der = !!gl.getExtension("OES_standard_derivatives"), hp = gl.getShaderPrecisionFormat(gl.FRAGMENT_SHADER, gl.HIGH_FLOAT).precision > 0 ? "highp" : "mediump";
+  gl3.progs.shell = mk(
+    "attribute vec3 p; attribute vec3 n; attribute vec2 f; uniform mat4 M; varying vec3 vn; varying vec2 vf; void main(){ vn=n; vf=f; gl_Position=M*vec4(p,1.0); }",
+    (der ? "#extension GL_OES_standard_derivatives : enable\n" : "") + `precision ${hp} float; varying vec3 vn; varying vec2 vf; uniform sampler2D s; uniform vec3 L; uniform vec3 rng; uniform vec3 bg; uniform float a; uniform float tol; uniform float ev;` +
+    "void main(){ float t=clamp((vf.x-rng.x)/(rng.y-rng.x),0.0005,0.9995); vec3 c=texture2D(s,vec2(t,0.5)).rgb;" +
+    (der ? "if(ev>0.0 && vf.y>=tol){ float q=t*rng.z/ev, w=fwidth(q); if(w>1e-5 && q>0.5 && abs(fract(q+0.5)-0.5)<0.6*w) c*=0.25; }" : "") +
+    "if(vf.y<tol) c=mix(bg,c,0.25); float d=abs(dot(normalize(vn),L)); gl_FragColor=vec4(c*(0.72+0.28*d),a); }");
   gl3.progs.line = mk(
     "attribute vec3 p; uniform mat4 M; void main(){ gl_Position=M*vec4(p,1.0); }",
     "precision mediump float; uniform vec4 c; void main(){ gl_FragColor=c; }");
@@ -658,6 +673,7 @@ function buildGeom() {
     }
     return { buf: arrBuf(P), nbuf: arrBuf(N), n, level: s.level };
   });
+  gl3.bufs.shBand = shellBuf(G.shell.band, w); gl3.bufs.shBox = shellBuf(G.shell.box, w);
   gl3.geomDirty = false; gl3.slicesDirty = true;
 }
 // 3B ızgara değerleri: yerel x, yerel y, derinlik
@@ -691,10 +707,7 @@ function buildSlices() {
     const r = rasterize(get, n1, n2, (n1 - 1) * f + 1, (n2 - 1) * f + 1, sc, { flipV: true, nodes: true, bg, cov: pale ? cov : null });
     return { a: new Uint8Array(r.data.buffer), w: r.w, h: r.h };
   };
-  const quad = (p00, p10, p11, p01) => {   // (u,v) = (0,0) (1,0) (1,1) (0,1)
-    const d = [...p00, 0, 0, ...p10, 1, 0, ...p11, 1, 1, ...p00, 0, 0, ...p11, 1, 1, ...p01, 0, 1];
-    return arrBuf(new Float32Array(d));
-  };
+  const sect = (a, id) => Math.round(v.fr[2 * a] + +$(id).value * (v.fr[2 * a + 1] - v.fr[2 * a]));
   // kesit üzerindeki çizgiler; W3(u, v): düğüm koordinatı -> dünya, t1/t2: ızgara değerleri (düğüm koordinatı)
   const levels = contourLevels(sc), wantC = $("#sCont").checked, wantG = $("#sGrid").checked;
   const [gx, gy, gd] = boxTicks(), kz = (d) => (v.nz < 2 ? 0 : (d - d0) / (D - d0) * (v.nz - 1)), dz = (k) => d0 + (v.nz < 2 ? 0 : k / (v.nz - 1) * (D - d0));
@@ -714,24 +727,114 @@ function buildSlices() {
   };
   // derinlik dilimleri tam derinlikte değil, ilk seviyeden itibaren
   if ($("#zOn").checked) {
-    const k = Math.round(+$("#zPos").value * (v.nz - 1)), d = v.depths[k];
+    const k = sect(2, "#zPos"), d = v.depths[k];
     gl3.tex.z = { tex: texFrom(px(v.nx, v.ny, (i, j) => at(k, j, i), (i, j) => covAt(k, j, i))),
-      buf: quad(w(0, 0, d), w(Wm, 0, d), w(Wm, Hm, d), w(0, Hm, d)), axis: 1, c: w(0, 0, d)[1] };
+      q: [w(0, 0, d), w(Wm, Hm, d)], ua: 0, va: 2, axis: 1, c: w(0, 0, d)[1] };
     deco(gl3.tex.z, (i, j) => at(k, j, i), v.nx, v.ny, (a, b) => w(a * v.step, b * v.step, d), nx1, ny1, (i, j) => covAt(k, j, i));
   }
   if ($("#yOn").checked) {
-    const j = Math.round(+$("#yPos").value * (v.ny - 1)), y = j * v.step;
+    const j = sect(1, "#yPos"), y = j * v.step;
     gl3.tex.y = { tex: texFrom(px(v.nx, v.nz, (i, k) => at(k, j, i), (i, k) => covAt(k, j, i))),
-      buf: quad(w(0, y, d0), w(Wm, y, d0), w(Wm, y, D), w(0, y, D)), axis: 2, c: w(0, y, 0)[2] };
+      q: [w(0, y, d0), w(Wm, y, D)], ua: 0, va: 1, axis: 2, c: w(0, y, 0)[2] };
     deco(gl3.tex.y, (i, k) => at(k, j, i), v.nx, v.nz, (a, b) => w(a * v.step, y, dz(b)), nx1, nz1, (i, k) => covAt(k, j, i));
   }
   if ($("#xOn").checked) {
-    const i = Math.round(+$("#xPos").value * (v.nx - 1)), x = i * v.step;
+    const i = sect(0, "#xPos"), x = i * v.step;
     gl3.tex.x = { tex: texFrom(px(v.ny, v.nz, (j, k) => at(k, j, i), (j, k) => covAt(k, j, i))),
-      buf: quad(w(x, 0, d0), w(x, Hm, d0), w(x, Hm, D), w(x, 0, D)), axis: 0, c: w(x, 0, 0)[0] };
+      q: [w(x, 0, d0), w(x, Hm, D)], ua: 2, va: 1, axis: 0, c: w(x, 0, 0)[0] };
     deco(gl3.tex.x, (j, k) => at(k, j, i), v.ny, v.nz, (a, b) => w(x, a * v.step, dz(b)), ny1, nz1, (j, k) => covAt(k, j, i));
   }
   gl3.slicesDirty = false;
+}
+// ---- kabuklar: eşik hacmi (alt–üst sınır arası) ve bütün hacmin dış yüzeyi (kutu)
+const shellSeq = { band: 0, box: 0 };
+async function loadShell(kind) {
+  const v = G.vol, q = ++shellSeq[kind]; if (!v) return;
+  const num = (id) => (+$(id).value > 0 ? +$(id).value : null);
+  if (!$("#" + kind + "On").checked) { G.shell[kind] = null; gl3.geomDirty = true; draw(); return; }
+  try {
+    const r = await api("/api/geo/band", kind === "box" ? { id: v.id } : { id: v.id, lo: num("#bandLo"), hi: num("#bandHi") });
+    if (q !== shellSeq[kind] || G.vol !== v) return;          // bu arada yenisi istendi
+    G.shell[kind] = r.n ? b64f32(r.data) : null;
+    if (kind === "band") status(r.n ? T("Hazır") : T("Bu özdirenç aralığında hacim yok"));
+  } catch (e) { G.shell[kind] = null; status(T("Hata: ") + e.message); }
+  gl3.geomDirty = true; draw();
+}
+// sürgüler hacmin en küçük–en büyük değeri arasında (logaritmik); uçta kutu boş kalır = sınır yok
+function syncBand() {
+  if (!G.vol) return;
+  const [a, b] = G.vol.minmax, pos = (id, d) => { const x = +$(id).value; return x > 0 ? Math.max(0, Math.min(1, (Math.log10(x) - a) / (b - a || 1))) : d; };
+  $("#bandLoR").value = pos("#bandLo", 0); $("#bandHiR").value = pos("#bandHi", 1);
+}
+let bandTimer = 0;
+function bandSlide(e) {
+  if (!G.vol) return;
+  const [a, b] = G.vol.minmax, lo = $("#bandLoR"), hi = $("#bandHiR");
+  if (+lo.value > +hi.value) { if (e.target === lo) hi.value = lo.value; else lo.value = hi.value; }
+  const val = (r, end) => (+r.value === end ? "" : fmtRho(Math.pow(10, a + +r.value * (b - a))));
+  $("#bandLo").value = val(lo, 0); $("#bandHi").value = val(hi, 1);
+  $("#bandOn").checked = true; saveOpts();
+  clearTimeout(bandTimer); bandTimer = setTimeout(() => loadShell("band"), 120);
+}
+function bandToggle() {
+  if ($("#bandOn").checked && G.vol && !$("#bandLo").value && !$("#bandHi").value) {   // ilk açılış: yüksek özdirençli bölüm
+    const r = G.vol.range; $("#bandLo").value = fmtRho(Math.pow(10, r[0] + 0.6 * (r[1] - r[0]))); syncBand();
+  }
+  saveOpts(); loadShell("band");
+}
+// kabuk köşeleri: konum, yüz normali, log10(ρ), veri kapsamı
+function shellBuf(D, w) {
+  if (!D) return null;
+  const n = D.length / 5, A = new Float32Array(n * 8);
+  for (let q = 0; q < n; q += 3) {
+    const p = [0, 1, 2].map((r) => w(D[(q + r) * 5], D[(q + r) * 5 + 1], D[(q + r) * 5 + 2]));
+    const nn = norm3(cross3([p[1][0] - p[0][0], p[1][1] - p[0][1], p[1][2] - p[0][2]], [p[2][0] - p[0][0], p[2][1] - p[0][1], p[2][2] - p[0][2]]));
+    for (let r = 0; r < 3; r++) { const o = (q + r) * 8; A.set(p[r], o); A.set(nn, o + 3); A[o + 6] = D[(q + r) * 5 + 3]; A[o + 7] = D[(q + r) * 5 + 4]; }
+  }
+  return { buf: arrBuf(A), n };
+}
+function drawShell(b, alpha, M, L, sc) {
+  if (!b) return;
+  const gl = gl3.gl, p = gl3.progs.shell, U = (n) => gl.getUniformLocation(p, n), lut = new Uint8Array(sc.ncol * 4), bg = bgRGB();
+  gl.useProgram(p);
+  sc.lut.forEach((c, i) => lut.set([c[0], c[1], c[2], 255], i * 4));
+  if (!gl3.lutTex) gl3.lutTex = gl.createTexture();
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, gl3.lutTex); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, sc.ncol, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut);
+  for (const [k, v] of [["MIN_FILTER", "NEAREST"], ["MAG_FILTER", "NEAREST"], ["WRAP_S", "CLAMP_TO_EDGE"], ["WRAP_T", "CLAMP_TO_EDGE"]]) gl.texParameteri(gl.TEXTURE_2D, gl["TEXTURE_" + k], gl[v]);
+  gl.uniformMatrix4fv(U("M"), false, M); gl.uniform1i(U("s"), 0); gl.uniform3fv(U("L"), L); gl.uniform1f(U("a"), alpha);
+  gl.uniform3f(U("rng"), sc.lo, sc.hi, sc.ncol); gl.uniform3fv(U("bg"), rgbF(bg));
+  gl.uniform1f(U("tol"), paleOn() ? covTol() : -1e9); gl.uniform1f(U("ev"), $("#sCont").checked ? Math.max(1, +$("#sContEv").value || 1) : 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.buf);
+  const at = [["p", 3, 0], ["n", 3, 12], ["f", 2, 24]].map(([n, k, o]) => { const l = gl.getAttribLocation(p, n); gl.enableVertexAttribArray(l); gl.vertexAttribPointer(l, k, gl.FLOAT, false, 32, o); return l; });
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 4);
+  if (alpha < 1) {                                           // önce yalnız derinlik: saydamken yalnız ön yüz görünür
+    gl.colorMask(false, false, false, false); gl.drawArrays(gl.TRIANGLES, 0, b.n); gl.colorMask(true, true, true, true);
+    gl.depthFunc(gl.LEQUAL); blendOn();
+  }
+  gl.drawArrays(gl.TRIANGLES, 0, b.n);
+  gl.disable(gl.BLEND); gl.depthFunc(gl.LESS); gl.disable(gl.POLYGON_OFFSET_FILL);
+  at.forEach((l) => gl.disableVertexAttribArray(l));
+}
+function blendOn() { const gl = gl3.gl; gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); }
+// kesitler arkadan öne: her düzlem ötekileri böler, böylece saydamken de sıra doğrudur
+function sectionPieces(eye) {
+  // dolu düğümlerin sınırında kes: doku yarım hücre dışarı (kutunun dışına) taşmasın
+  const out = [], v = G.vol, w = worldFn(), f = v.fr, A = w(f[0] * v.step, f[2] * v.step, v.depths[f[4]]), B = w(f[1] * v.step, f[3] * v.step, v.depths[f[5]]);
+  const piece = (s, R) => {
+    const cut = (a) => { const A = s.q[0][a], B = s.q[1][a], lo = Math.max(Math.min(A, B), R[a][0]), hi = Math.min(Math.max(A, B), R[a][1]); return hi > lo ? [(lo - A) / (B - A), (hi - A) / (B - A), lo, hi] : null; };
+    const u = cut(s.ua), v = cut(s.va); if (!u || !v) return;
+    const P = (i, j) => { const p = [0, 0, 0]; p[s.axis] = s.c; p[s.ua] = u[2 + i]; p[s.va] = v[2 + j]; return [...p, u[i], v[j]]; };
+    out.push({ s, d: new Float32Array([...P(0, 0), ...P(1, 0), ...P(1, 1), ...P(0, 0), ...P(1, 1), ...P(0, 1)]) });
+  };
+  const rec = (list, R) => {
+    if (!list.length) return;
+    const [s, ...rest] = list, a = s.axis, lo = R.map((r) => [...r]), hi = R.map((r) => [...r]);
+    lo[a][1] = Math.min(lo[a][1], s.c); hi[a][0] = Math.max(hi[a][0], s.c);
+    rec(rest, eye[a] > s.c ? lo : hi); piece(s, R); rec(rest, eye[a] > s.c ? hi : lo);
+  };
+  rec(Object.values(gl3.tex), [0, 1, 2].map((a) => [Math.min(A[a], B[a]), Math.max(A[a], B[a])]));
+  return out;
 }
 // p noktası ile göz arasında başka bir kesit düzleminin dolu bölgesi var mı (etiketler için)
 function hiddenBySlice(p, eye, self) {
@@ -800,13 +903,14 @@ function draw3d() {
   const pt = gl3.progs.tex; gl.useProgram(pt);
   gl.uniformMatrix4fv(gl.getUniformLocation(pt, "M"), false, M);
   const tp = gl.getAttribLocation(pt, "p"), tuv = gl.getAttribLocation(pt, "uv");
-  for (const s of Object.values(gl3.tex)) {
-    gl.bindBuffer(gl.ARRAY_BUFFER, s.buf);
-    gl.enableVertexAttribArray(tp); gl.vertexAttribPointer(tp, 3, gl.FLOAT, false, 20, 0);
-    gl.enableVertexAttribArray(tuv); gl.vertexAttribPointer(tuv, 2, gl.FLOAT, false, 20, 12);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.uniform1i(gl.getUniformLocation(pt, "s"), 0);
-    gl.drawArrays(gl.TRIANGLES, 0, 6);
-  }
+  const sa = +$("#sectAlpha").value; gl.uniform1f(gl.getUniformLocation(pt, "a"), sa);
+  if (sa < 1) { blendOn(); gl.depthMask(false); }
+  if (!gl3.dyn) gl3.dyn = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl3.dyn); gl.activeTexture(gl.TEXTURE0); gl.uniform1i(gl.getUniformLocation(pt, "s"), 0);
+  gl.enableVertexAttribArray(tp); gl.vertexAttribPointer(tp, 3, gl.FLOAT, false, 20, 0);
+  gl.enableVertexAttribArray(tuv); gl.vertexAttribPointer(tuv, 2, gl.FLOAT, false, 20, 12);
+  for (const { s, d } of sectionPieces(eye)) { gl.bufferData(gl.ARRAY_BUFFER, d, gl.DYNAMIC_DRAW); gl.bindTexture(gl.TEXTURE_2D, s.tex); gl.drawArrays(gl.TRIANGLES, 0, 6); }
+  gl.depthMask(true); gl.disable(gl.BLEND);
   gl.disableVertexAttribArray(tuv); gl.disable(gl.POLYGON_OFFSET_FILL);
   gl.useProgram(pl);
   for (const s of Object.values(gl3.tex)) { lines(s.grid, [0.35, 0.35, 0.35, 1]); lines(s.cont, [0.05, 0.05, 0.05, 1]); }
@@ -818,16 +922,18 @@ function draw3d() {
   const alpha = +$("#isoAlpha").value;
   gl.uniform1f(gl.getUniformLocation(pm, "a"), alpha);
   const mp = gl.getAttribLocation(pm, "p"), mn = gl.getAttribLocation(pm, "n");
-  if (alpha < 1) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
+  if (alpha < 1) { blendOn(); gl.depthMask(false); }
   const sc = scale();
-  for (const s of gl3.bufs.iso || []) {
+  for (const s of $("#isoOn").checked ? gl3.bufs.iso || [] : []) {
     gl.uniform3fv(gl.getUniformLocation(pm, "c"), rgbF(colorOf(sc, Math.log10(s.level))));
     gl.bindBuffer(gl.ARRAY_BUFFER, s.buf); gl.enableVertexAttribArray(mp); gl.vertexAttribPointer(mp, 3, gl.FLOAT, false, 0, 0);
     gl.bindBuffer(gl.ARRAY_BUFFER, s.nbuf); gl.enableVertexAttribArray(mn); gl.vertexAttribPointer(mn, 3, gl.FLOAT, false, 0, 0);
     gl.drawArrays(gl.TRIANGLES, 0, s.n);
   }
   gl.disableVertexAttribArray(mn);
-  gl.depthMask(true); gl.disable(gl.BLEND);
+  gl.depthMask(true); gl.disable(gl.BLEND); gl.disableVertexAttribArray(mp);
+  drawShell(gl3.bufs.shBand, +$("#bandAlpha").value, M, L, sc);
+  drawShell(gl3.bufs.shBox, sa, M, L, sc);
   overlay3d(ov, M, r.width, r.height, sc, eye);
 }
 // 3B üzerine yazılar: köşe koordinatları, derinlik, kuzey, renk çubuğu, izoyüzey açıklaması
@@ -842,7 +948,7 @@ function overlay3d(ov, M, W, H, sc, eye) {
   const big = Math.abs(o[0]) >= 1000 || Math.abs(o[1]) >= 1000, f = (t) => (big ? t.toFixed(0) : fmt(t, 1));
   ctx.font = "11px Segoe UI, sans-serif"; ctx.fillStyle = css("--fg2"); ctx.textAlign = "center"; ctx.textBaseline = "middle";
   const label = (p, t) => { const s = proj(w(...p)); if (s) ctx.fillText(t, s[0], s[1]); };
-  if ($("#sCont").checked && $("#sContLab").checked) {
+  if ($("#sCont").checked && $("#sContLab").checked && !$("#boxOn").checked) {
     const levels = contourLevels(sc), cands = levels.map(() => []);
     for (const s of Object.values(gl3.tex)) (s.lab || []).forEach((L, li) => L.forEach((p) => { const q = proj(p); if (q && cands[li]) cands[li].push([q[0], q[1], p, s]); }));
     placeLabels(ctx, levels, cands, ([x, y, p, s], lw) => x > lw && y > 10 && x < W - 110 && y < H - 10 && !hiddenBySlice(p, eye, s));
@@ -867,12 +973,16 @@ function overlay3d(ov, M, W, H, sc, eye) {
       ctx.fillStyle = css("--fg"); ctx.fillText(NORTH, b[0] + (b[0] - a[0]) * 0.4, b[1] + (b[1] - a[1]) * 0.4);
     }
   }
-  drawColorbar(ctx, sc, W - 96, 20, Math.min(H - 80, 300));
+  const hb = Math.min(H - 80, 300); drawColorbar(ctx, sc, W - 96, (H - hb) / 2, hb);
   ctx.textAlign = "left"; ctx.textBaseline = "top"; ctx.font = "12px Segoe UI, sans-serif";
   let y = 12;
-  for (const s of G.iso) {
+  for (const s of $("#isoOn").checked ? G.iso : []) {
     const c = colorOf(sc, Math.log10(s.level)); ctx.fillStyle = `rgb(${c[0]},${c[1]},${c[2]})`; ctx.fillRect(12, y + 2, 12, 10);
     ctx.fillStyle = css("--fg2"); ctx.fillText(T`${fmtRho(s.level)} Ω·m izoyüzeyi`, 30, y); y += 17;
+  }
+  if (G.shell.band) {
+    const a = +$("#bandLo").value, b = +$("#bandHi").value; ctx.fillStyle = css("--fg2");
+    ctx.fillText(T("Eşik") + ` ${a > 0 && b > 0 ? fmtRho(a) + "–" + fmtRho(b) : a > 0 ? "≥ " + fmtRho(a) : b > 0 ? "≤ " + fmtRho(b) : "–"} Ω·m`, 12, y); y += 17;
   }
   ctx.fillText(T`Düşey abartma ×${$("#vex").value}`, 12, y + 2);
 }
@@ -960,7 +1070,11 @@ function bind() {
   $("#btnPlay").onclick = togglePlay; $("#btnGif").onclick = exportGif; $("#btnFit").onclick = fitSlice;
   $("#cCmap").addEventListener("change", () => { if ($("#cCmap").value === "earthimager") $("#cN").value = 16; });
   ["cCmap", "cRev", "cN", "cMin", "cMax", "sPale"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));
-  ["sShowLines", "sNames", "dBox", "isoAlpha"].forEach((id) => $("#" + id).addEventListener(id === "isoAlpha" ? "input" : "change", () => { saveOpts(); draw(); }));
+  ["sShowLines", "sNames", "dBox", "isoOn"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); draw(); }));
+  ["isoAlpha", "bandAlpha", "sectAlpha"].forEach((id) => $("#" + id).addEventListener("input", () => { saveOpts(); requestDraw(); }));
+  $("#bandOn").addEventListener("change", bandToggle); $("#boxOn").addEventListener("change", () => { saveOpts(); loadShell("box"); });
+  ["bandLoR", "bandHiR"].forEach((id) => $("#" + id).addEventListener("input", bandSlide));
+  ["bandLo", "bandHi"].forEach((id) => $("#" + id).addEventListener("change", () => { $("#bandOn").checked = true; saveOpts(); syncBand(); loadShell("band"); }));
   ["sGrid", "sCont", "sContLab", "sContEv"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); syncContour(); gl3.slicesDirty = true; draw(); }));
   ["xOn", "yOn", "zOn"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));
   ["xPos", "yPos", "zPos"].forEach((id) => $("#" + id).addEventListener("input", () => { gl3.slicesDirty = true; requestDraw(); }));

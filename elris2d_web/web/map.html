@@ -112,15 +112,23 @@
 
       <section id="d3Ctl" hidden>
         <h3>3B görünüm</h3>
-        <label class="lbl">İzoyüzey değerleri (Ω·m, virgülle)</label>
+        <label class="chk"><input type="checkbox" id="isoOn" checked> İzoyüzeyler (Ω·m, virgülle)</label>
         <div class="row"><input id="isoVals" placeholder="ör. 50, 300" spellcheck="false"><button id="btnIso" class="mini-btn">Uygula</button></div>
-        <div class="row"><label class="lbl">Saydamlık</label><input type="range" id="isoAlpha" min="0.1" max="1" step="0.05" value="0.6"></div>
-        <div class="slice-rows">
+        <div class="row"><label class="lbl">Opaklık</label><input type="range" id="isoAlpha" min="0.1" max="1" step="any" value="0.6"></div>
+        <label class="chk sub3" title="Özdirenci alt ve üst sınır arasında kalan hacmi göster; boş bırakılan sınır uygulanmaz"><input type="checkbox" id="bandOn"> Eşik hacmi (alt–üst sınır, Ω·m)</label>
+        <div class="band-rows">
+          <label class="lbl">Alt</label><input type="range" id="bandLoR" min="0" max="1" step="0.005" value="0"><input type="number" id="bandLo" placeholder="yok" step="any" min="0">
+          <label class="lbl">Üst</label><input type="range" id="bandHiR" min="0" max="1" step="0.005" value="1"><input type="number" id="bandHi" placeholder="yok" step="any" min="0">
+        </div>
+        <div class="row"><label class="lbl">Opaklık</label><input type="range" id="bandAlpha" min="0.1" max="1" step="any" value="1"></div>
+        <div class="slice-rows sub3">
           <label class="chk"><input type="checkbox" id="xOn"> X kesiti</label><input type="range" id="xPos" min="0" max="1" step="0.001" value="0.5">
           <label class="chk"><input type="checkbox" id="yOn" checked> Y kesiti</label><input type="range" id="yPos" min="0" max="1" step="0.001" value="0.5">
           <label class="chk"><input type="checkbox" id="zOn" checked> Derinlik</label><input type="range" id="zPos" min="0" max="1" step="0.001" value="0.3">
         </div>
-        <div class="row"><label class="lbl">Düşey abartma</label><input type="range" id="vex" min="1" max="10" step="0.5" value="2"><span id="vexLbl" class="mono"></span></div>
+        <label class="chk" title="Hacmin bütün dış yüzeylerini çiz: kapalı bir kutu gibi görünür"><input type="checkbox" id="boxOn"> Dış yüzeyler (kutu)</label>
+        <div class="row" title="X, Y, derinlik kesitleri ve dış yüzeyler için"><label class="lbl">Kesit opaklığı</label><input type="range" id="sectAlpha" min="0.1" max="1" step="any" value="1"></div>
+        <div class="row sub3"><label class="lbl">Düşey abartma</label><input type="range" id="vex" min="1" max="10" step="0.5" value="2"><span id="vexLbl" class="mono"></span></div>
         <label class="chk"><input type="checkbox" id="dBox" checked> Çerçeve ve hat izleri</label>
         <button id="btnResetView" class="wide">Görünümü sıfırla</button>
         <div class="hint">Sürükle: döndür · Sağ tık / Shift+sürükle: kaydır · Tekerlek: yakınlaştır</div>

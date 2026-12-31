@@ -272,7 +272,7 @@ const DICT_EN = {
   "İzoyüzey değerleri (Ω·m, virgülle)": "Isosurface values (Ω·m, comma separated)",
   "ör. 50, 300": "e.g. 50, 300",
   "Uygula": "Apply",
-  "Saydamlık": "Opacity",
+  "Opaklık": "Opacity",
   "X kesiti": "X section",
   "Y kesiti": "Y section",
   "Derinlik": "Depth",
@@ -466,6 +466,18 @@ const DICT_EN = {
   "Hacim değişti; GIF kaydedilmedi": "The volume changed; the GIF was not saved",
   "elris2d_derinlik_dilimleri.gif": "elris2d_depth_slices.gif",
   "GIF indirildi: {0} dilim, {1} MB": "GIF downloaded: {0} slices, {1} MB",
+  "İzoyüzeyler (Ω·m, virgülle)": "Isosurfaces (Ω·m, comma separated)",
+  "Özdirenci alt ve üst sınır arasında kalan hacmi göster; boş bırakılan sınır uygulanmaz": "Show the volume whose resistivity lies between the lower and the upper limit; an empty limit is not applied",
+  "Eşik hacmi (alt–üst sınır, Ω·m)": "Threshold volume (lower–upper limit, Ω·m)",
+  "Alt": "Lower",
+  "Üst": "Upper",
+  "yok": "none",
+  "Hacmin bütün dış yüzeylerini çiz: kapalı bir kutu gibi görünür": "Draw all outer faces of the volume: it looks like a closed box",
+  "Dış yüzeyler (kutu)": "Outer faces (box)",
+  "X, Y, derinlik kesitleri ve dış yüzeyler için": "For the X, Y and depth sections and the outer faces",
+  "Kesit opaklığı": "Section opacity",
+  "Bu özdirenç aralığında hacim yok": "No volume in this resistivity range",
+  "Eşik": "Threshold",
 };
 function T(s, ...vals) {
   const key = typeof s === "string" ? s : s.reduce((a, t, i) => a + "{" + (i - 1) + "}" + t);
