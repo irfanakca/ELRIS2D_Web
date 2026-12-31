@@ -141,6 +141,7 @@ class LineGrid:
     log10: np.ndarray         # (nz, nx)
     trace: np.ndarray         # (k, 2) hattın izi (elektrot konumları ya da baş-son)
     rms: float | None = None
+    margin: np.ndarray | None = None   # (nz, nx) veri kapsamının kenarına uzaklık (m); eksi: kapsam dışı
 
 
 @dataclass
@@ -151,6 +152,24 @@ class Volume:
     log10: np.ndarray         # (nz, ny, nx), hat bantları dışında NaN
     traces: list = field(default_factory=list)   # [(ad, (k,2))]
     halfwidth: float = 0.0
+    margin: np.ndarray | None = None   # (nz, ny, nx) LineGrid.margin'in hacme taşınmışı
+
+
+def coverage_margin(gx, gz, x, depth, x0, x1, zb, widen=0.7):
+    """Bir hattın x–derinlik ızgarasında veri kapsamının eğik kenarına yatay uzaklık (m), eksi değer
+    ölçümlerin görmediği alt köşelerdir. Kenarlar model kesitinin alt köşe kırpmasıyla aynıdır
+    (``modelSides``, app.js): veri noktalarının (x, araştırma derinliği) örtüsünden biraz geniş."""
+    x, depth = np.asarray(x, float), np.asarray(depth, float)
+    ok = np.isfinite(x) & np.isfinite(depth) & (depth > 0)
+    sL = sR = 0.0
+    if ok.any():
+        sL = widen * max(0.0, float(np.min((x[ok] - x0) / depth[ok])))
+        sR = widen * max(0.0, float(np.min((x1 - x[ok]) / depth[ok])))
+    room, need = 0.8 * (x1 - x0), (sL + sR) * zb
+    if need > room:                       # tabanda açıklığın en az %20'si kalsın
+        sL, sR = sL * room / need, sR * room / need
+    X, Z = np.meshgrid(np.asarray(gx, float), np.asarray(gz, float))
+    return np.minimum(X - (x0 + sL * Z), (x1 - sR * Z) - X)
 
 
 def _segments(traces):
@@ -240,18 +259,21 @@ def build_volume(lines: list[LineGrid], *, depths=None, n_levels=20, step=None,
         inside |= _dist_to_trace(Q, np.asarray(P, float)) <= hw
 
     # her hat: derinlik sütunlarını ortak derinlik eksenine örnekle
-    cols = []
-    for l in lines:
+    def sample(l, A):
         R = np.full((len(depths), len(l.xy)), np.nan)
         for i in range(len(l.xy)):
-            R[:, i] = np.interp(depths, l.depth, l.log10[:, i], left=np.nan, right=np.nan)
-        cols.append(R)
+            R[:, i] = np.interp(depths, l.depth, A[:, i], left=np.nan, right=np.nan)
+        return R
+    cols = [sample(l, l.log10) for l in lines]
+    has_m = all(l.margin is not None for l in lines)
+    mcols = [sample(l, l.margin) for l in lines] if has_m else cols
     pts = np.vstack([l.xy for l in lines])
     vol = np.full((len(depths), len(gy), len(gx)), np.nan)
+    mar = np.full_like(vol, np.nan) if has_m else None
     single = len(lines) == 1 or np.linalg.matrix_rank(pts - pts.mean(0), tol=1e-6) < 2
     for k in range(len(depths)):
-        v = np.concatenate([c[k] for c in cols])
-        ok = np.isfinite(v)
+        v = np.column_stack([np.concatenate([c[k] for c in cols]), np.concatenate([c[k] for c in mcols])])
+        ok = np.isfinite(v).all(1)
         if ok.sum() < 3:
             continue
         if single:
@@ -259,12 +281,14 @@ def build_volume(lines: list[LineGrid], *, depths=None, n_levels=20, step=None,
         else:
             G = griddata(pts[ok], v[ok], Q, method="linear")
             # dışbükey örtü kenarındaki ince boşlukları (bant içinde) en yakınla doldur
-            miss = inside & ~np.isfinite(G)
+            miss = inside & ~np.isfinite(G[:, 0])
             if miss.any():
                 G[miss] = griddata(pts[ok], v[ok], Q[miss], method="nearest")
-        G = np.where(inside, G, np.nan)
-        vol[k] = G.reshape(X.shape)
-    return Volume(gx, gy, depths, vol, traces, hw)
+        G[~inside] = np.nan
+        vol[k] = G[:, 0].reshape(X.shape)
+        if has_m:
+            mar[k] = G[:, 1].reshape(X.shape)
+    return Volume(gx, gy, depths, vol, traces, hw, mar)
 
 
 # ---------------------------------------------------------------- hacim dosyası (.elris3d)
@@ -279,12 +303,13 @@ def save_volume(path: str, V: Volume, meta: dict | None = None) -> None:
     head = dict(meta or {})
     head.update(format=VOLUME_FORMAT, version=1, halfwidth=float(V.halfwidth),
                 traces=[{"name": n, "xy": np.asarray(P, float).tolist()} for n, P in V.traces])
+    extra = {} if V.margin is None else {"margin": np.asarray(V.margin, np.float32)}   # isteğe bağlı (0.1.21)
     tmp = path + ".tmp"
     try:
         with open(tmp, "wb") as fh:
             np.savez_compressed(fh, meta=np.array(json.dumps(head, ensure_ascii=False)),
                                 x=np.asarray(V.x, float), y=np.asarray(V.y, float), z=np.asarray(V.z, float),
-                                log10=np.asarray(V.log10, np.float32))
+                                log10=np.asarray(V.log10, np.float32), **extra)
         os.replace(tmp, path)
     finally:
         if os.path.exists(tmp):
@@ -297,12 +322,14 @@ def load_volume(path: str) -> tuple[Volume, dict]:
         with np.load(path, allow_pickle=False) as f:
             meta = json.loads(str(f["meta"][()]))
             x, y, z, v = (np.asarray(f[k], float) for k in ("x", "y", "z", "log10"))
+            m = np.asarray(f["margin"], float) if "margin" in f.files else None
         if meta.get("format") != VOLUME_FORMAT:
             raise ValueError(tr("biçim adı farklı"))
-        if not (x.ndim == y.ndim == z.ndim == 1 and v.shape == (len(z), len(y), len(x)) and v.size):
+        if not (x.ndim == y.ndim == z.ndim == 1 and v.shape == (len(z), len(y), len(x)) and v.size
+                and (m is None or m.shape == v.shape)):
             raise ValueError(tr("dizi boyutları uyuşmuyor"))
         traces = [(str(t["name"]), np.asarray(t["xy"], float).reshape(-1, 2)) for t in meta.pop("traces", [])]
-        return Volume(x, y, z, v, traces, float(meta.get("halfwidth", 0.0))), meta
+        return Volume(x, y, z, v, traces, float(meta.get("halfwidth", 0.0)), m), meta
     except OSError:
         raise
     except Exception as e:                      # zip/JSON/anahtar hataları: tek anlaşılır ileti
