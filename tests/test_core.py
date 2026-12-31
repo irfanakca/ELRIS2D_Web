@@ -210,7 +210,7 @@ def test_volume_save_and_open(tmp_path):
     assert c.post("/api/geo/savevol", json={"id": a["id"], "path": str(tmp_path / "h")}).status_code == 409
     server.VOLS.clear()
     b = c.post("/api/geo/openvol", json={"path": r["path"]}).get_json()
-    for k in ("data", "origin", "step", "nx", "ny", "nz", "depths", "traces", "lines", "rms", "halfwidth"):
+    for k in ("data", "origin", "step", "nx", "ny", "nz", "depths", "traces", "lines", "rms", "halfwidth", "cover"):
         assert a[k] == b[k], k
     assert b["view"] == view and b["id"] != a["id"]
     assert c.post("/api/geo/iso", json={"id": b["id"], "levels": [100]}).get_json()["surfaces"][0]["n"] > 0
@@ -219,6 +219,23 @@ def test_volume_save_and_open(tmp_path):
     bad.write_bytes(b"bu bir hacim degil")
     e = c.post("/api/geo/openvol", json={"path": str(bad)})
     assert e.status_code == 400 and "geçerli" in e.get_json()["error"]
+
+
+def test_volume_coverage():
+    """Kesitin alt köşeleri kapsam dışı (eksi), ortası ve yüzeyi kapsam içi; hacme ve dosyaya taşınır."""
+    from elris2d_web.core.geo import LineGrid, build_volume, coverage_margin
+    gx, gz = np.linspace(0, 20, 41), np.linspace(0, 4, 9)
+    x = np.array([1.5, 18.5, 6.0, 14.0, 10.0]); d = np.array([0.5, 0.5, 2.0, 2.0, 4.0])
+    M = coverage_margin(gx, gz, x, d, 0.0, 20.0, 4.0)
+    assert M[-1, 0] < 0 and M[-1, -1] < 0 and M[-1, 20] > 0 and np.all(M[0] >= 0)
+    lines = [LineGrid(f"L{i}", np.column_stack([gx, np.full(41, 2.0 * i)]), gz, np.full((9, 41), 2.0),
+                      np.array([[0, 2.0 * i], [20, 2.0 * i]]), 1.0, M) for i in range(3)]
+    V = build_volume(lines, n_levels=8)
+    assert V.margin.shape == V.log10.shape and np.array_equal(np.isfinite(V.margin), np.isfinite(V.log10))
+    j, i0, ic = len(V.y) // 2, np.argmin(abs(V.x - 0.6)), np.argmin(abs(V.x - 10))
+    assert V.margin[-1, j, i0] < 0 < V.margin[-1, j, ic]
+    lines[0].margin = None                      # bilgi eksikse kapsam yok, hacim yine kurulur
+    assert build_volume(lines, n_levels=8).margin is None
 
 
 def test_quit_and_port_choice(monkeypatch):
