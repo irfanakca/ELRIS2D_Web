@@ -25,7 +25,8 @@ const PRESETS = {
     constraint: "perturbation", data_norm: "L2", model_norm: "L2", jacobian: "quasi", conv_rel: 5 },
 };
 const GRID_DEFAULTS = { first_layer_factor: 0.5, layer_factor: 1.1, depth_factor: 1.0, nodes_per_spacing: 4, half_width: false,
-  rho_min: "", rho_max: "", l1_cutoff: 0.05, l1_cutoff_model: 0.02, max_block_ratio: 10, trapezoid: false, cell_kind: "rect", density: 1 };
+  rho_min: "", rho_max: "", l1_cutoff: 0.05, l1_cutoff_model: 0.02, max_block_ratio: 10, trapezoid: false, cell_kind: "rect", density: 1,
+  weighting: "none", err_floor: 2 };
 
 const S = {
   dir: null, entries: [], cur: -1, loadedPath: null,
@@ -275,9 +276,10 @@ async function runBatch() {
     try {
       const r = await api("/api/invert", { path: p, options: opts, mask });
       S.batch.job = r.job; it.job = r.job;
+      let q;
       for (;;) {
         await new Promise((res) => setTimeout(res, 300));
-        const q = await api(`/api/job/${r.job}?lite=1`);
+        q = await api(`/api/job/${r.job}?lite=1`);
         // a server started before this version ignores ?lite=1 and sends the full history
         if (q.rms === undefined && Array.isArray(q.history)) {
           const h = q.history;
@@ -296,7 +298,8 @@ async function runBatch() {
       }
       if (it.state === "done") {
         const fe = S.allEntries.find((e) => e.path === p); if (fe) fe.has_result = true;
-        log(T`  ${name(p)}: ${it.iters} iterasyon, RMS ${it.rms0 != null ? it.rms0.toFixed(2) : "?"} → ${it.rms != null ? it.rms.toFixed(2) : "?"} %` + (mask.length ? T` (${mask.length} veri çıkarıldı)` : ""), "o");
+        log(T`  ${name(p)}: ${it.iters} iterasyon, RMS ${it.rms0 != null ? it.rms0.toFixed(2) : "?"} → ${it.rms != null ? it.rms.toFixed(2) : "?"} %` + (mask.length ? T` (${mask.length} veri çıkarıldı)` : "") +
+          (opts.weighting === "ceres" ? (q.weights ? T(" (CERES ağırlıklı)") : T(" (CERES raporu yok, eşit ağırlık)")) : ""), "o");
         if (p === S.loadedPath && !S.running) { await restoreSaved({ job: r.job, mask }); drawAll(); }
       } else log(T`  ${name(p)}: durduruldu`, "w");
     } catch (e) {
@@ -364,18 +367,20 @@ async function loadFile(path) {
   $("#fileTitle").textContent = d.name + (d.title ? "  —  " + d.title : "");
   const ex = d.electrodes;
   $("#fileMeta").textContent = T`${d.array} · ${d.n} veri · ${ex.length} elektrot · a=${d.unit} · x: ${fmtNum(ex[0])} … ${fmtNum(ex[ex.length - 1])}` +
-    (d.topo ? T(" · topografya") : "") + (d.ip ? " · IP" : "");
+    (d.topo ? T(" · topografya") : "") + (d.ip ? " · IP" : "") + (d.ceres ? T(" · CERES raporu") : "");
   $("#warnings").textContent = (d.warnings || []).join("  ");
   $("#ipToggle").style.display = d.ip ? "" : "none";
   $("#ipModelToggle").style.display = "none";
   document.querySelector('input[name=dtype][value=rho]').checked = true;
   document.querySelector('input[name=mtype][value=rho]').checked = true;
   $("#btnRun").disabled = false;
-  updateMaskButtons();
+  updateMaskButtons(); updateWgtInfo();
   status(T("Hazır"));
   log(T`${d.name} yüklendi (${d.n} veri, ${d.array})`);
+  if (d.ceres) log(T`CERES ölçüm raporu bulundu: ${d.ceres.name} (${d.ceres.matched}/${d.n} ölçü eşleşti)`, "o");
   if (d.saved) await restoreSaved(d.saved);
   drawAll();
+  if (window.prepNewData) prepNewData();
 }
 // yazılımın kendi kaydından (<ad>.elris2d.json) önceki ters çözüm sonucunu geri yükle
 async function restoreSaved(sv) {
@@ -437,7 +442,18 @@ function writeOpts(o) {
     if (el.type === "checkbox") el.checked = !!o[k];
     else el.value = o[k] === null || o[k] === undefined ? "" : o[k];
   });
-  syncDensPick();
+  syncDensPick(); updateWgtInfo();
+}
+// açık dosyada CERES hatalarının ağırlıkları ne kadar ayırdığı
+function updateWgtInfo() {
+  const el = $("#wgtInfo"), on = $("[data-opt=weighting]").value === "ceres";
+  $("[data-opt=err_floor]").disabled = !on;
+  if (!S.data) { el.textContent = ""; return; }
+  const c = S.data.ceres, e = c ? c.err.filter((v, i) => v !== null && !S.mask.has(i)).sort((a, b) => a - b) : [];
+  if (!e.length) { el.textContent = on ? T("Bu dosyanın yanında CERES raporu yok: eşit ağırlık kullanılır.") : ""; return; }
+  const f = Math.max(0.1, +$("[data-opt=err_floor]").value || 0), w = (v) => 1 / (v * v + f * f), q = w(e[0]) / w(e[e.length - 1]);
+  el.textContent = T`Bu dosyada ölçü hatası: ortanca ${fmtNum(e[e.length >> 1])} %, en büyük ${fmtNum(e[e.length - 1])} %.` +
+    (on ? " " + (q < 1.1 ? T("Hatalar tabandan çok küçük: ağırlıklar neredeyse eşit, sonuç değişmez.") : T`En iyi ölçünün ağırlığı en kötününkinin ${fmtNum(q)} katı.`) : "");
 }
 // sıklık: hazır seçim kutusu ↔ sayı kutusu
 function syncDensPick() {
@@ -505,6 +521,8 @@ async function runInversion() {
   $("#calcInfo").textContent = ""; $("#modelInfo").textContent = ""; $("#stBar").style.width = "0";
   const opts = readOpts();
   LS.set("opts", opts);
+  closePrep();
+  if (opts.weighting === "ceres" && !S.data.ceres) log(T("Bu dosyanın yanında CERES raporu yok: eşit ağırlık kullanılır."), "w");
   S.running = true; S.follow = true;
   $("#btnRun").disabled = true; $("#btnStop").disabled = false; renderSelBar();
   status(T("Ağ kuruluyor…"));
@@ -545,6 +563,7 @@ async function poll() {
     const dt = ((performance.now() - S.t0) / 1000).toFixed(2);
     const last = S.hist[S.hist.length - 1];
     log(T`${r.status === "iptal" ? T("Durduruldu") : T("Tamamlandı")}: ${S.hist.length - 1} iterasyon, RMS ${last.rms.toFixed(2)} %, toplam ${dt} s`, "o");
+    if (r.weights) log(T`Veri ağırlığı: CERES ölçüm hatası + taban ${r.weights.floor} %, ağırlıklar ${r.weights.min.toPrecision(2)}–${r.weights.max.toPrecision(2)}; ağırlıklı RMS ${last.wrms.toFixed(2)} %`);
     if (S.ip) { log(T`IP ters çözümü: RMS ${S.ip.rms.toFixed(3)} ${S.data.ip_unit}`, "o"); $("#ipModelToggle").style.display = ""; }
     $("#stBar").style.width = "100%";
     if (r.file) {
@@ -639,6 +658,7 @@ function updateMaskButtons() {
   $("#btnResetMask").disabled = $("#btnSaveCopy").disabled = S.mask.size === 0;
   $("#measInfo").textContent = S.data ? (S.mask.size ? T`${S.data.n - S.mask.size}/${S.data.n} veri (${S.mask.size} çıkarıldı)` : T`${S.data.n} veri`) : "";
   if (S.loadedPath) LS.set("mask:" + S.loadedPath, [...S.mask]);
+  updateWgtInfo();
 }
 // kalan veriler yeni bir .dat dosyasına (kaydetme penceresini sunucu açar)
 async function saveCopy() {
@@ -649,6 +669,7 @@ async function saveCopy() {
     if (!r.path) return;
     LS.set("mask:" + r.path, []);      // üzerine yazılan eski kopyanın ayıklaması yeni dosyaya uygulanmasın
     log(T`Kopya kaydedildi: ${r.path} (${r.n} veri, ${cut} çıkarıldı)`, "o");
+    if (S.data.ceres) r.report ? log(T("CERES raporunun kopyası: ") + r.report, "o") : log(T("CERES raporunun kopyası yazılmadı: o adda başka bir .txt dosyası var."), "w");
     await browse(S.dir);
   } catch (e) { log(T("Kopya: ") + e.message, "e"); }
   finally { status(T("Hazır")); updateMaskButtons(); }
@@ -1335,6 +1356,7 @@ function datumText(i) {
   const d = S.data, ab = d.abmn[i].map((v) => (v === null ? "∞" : fmtNum(v))), h = S.hist[S.iter];
   let t = T`A=${ab[0]} B=${ab[1]} M=${ab[2]} N=${ab[3]}\nρa ölçülen = ${fmtNum(d.rho[i])} Ω·m`;
   if (d.ip) t += `\nIP = ${fmtNum(d.ip[i])} ${d.ip_unit}`;
+  if (d.ceres && d.ceres.snr[i] !== null) t += T`\nSNR ${fmtNum(d.ceres.snr[i])} dB · hata ${fmtNum(d.ceres.err[i])} %\ndV ${fmtNum(d.ceres.dv[i])} mV · I ${fmtNum(d.ceres.i[i])} mA · RC ${fmtNum(d.ceres.rc[i])} Ω`;
   if (h && S.keep) {
     const j = S.keep.indexOf(i);
     if (j >= 0) t += T`\nρa hesaplanan = ${fmtNum(h.calc[j])}  (${((h.calc[j] - d.rho[i]) / d.rho[i] * 100).toFixed(1)} %)`;
@@ -1603,14 +1625,14 @@ function bind() {
   $("#brand").onclick = openAbout;
   // pencerenin dışına tıklayınca kapan
   ["help", "about"].forEach((id) => $("#" + id).addEventListener("click", (e) => { if (e.target.id === id) e.target.hidden = true; }));
-  bindThemeMenu(drawAll);
+  bindThemeMenu(() => { drawAll(); drawPrep(); });
   const dd = $("#btnExport").parentElement;
   $("#btnExport").onclick = (e) => { e.stopPropagation(); dd.classList.toggle("open"); };
   document.addEventListener("click", () => dd.classList.remove("open"));
   dd.querySelectorAll("a").forEach((a) => (a.onclick = () => { dd.classList.remove("open"); exportAs(a.dataset.fmt); }));
 
   $$(".presets button[data-preset]").forEach((b) => (b.onclick = () => setPreset(b.dataset.preset)));
-  $$("[data-opt]").forEach((el) => el.addEventListener("change", () => { LS.set("opts", readOpts()); $$(".presets button").forEach((b) => b.classList.remove("on")); if (el.closest('[data-page="grid"]')) syncDensPick(); }));
+  $$("[data-opt]").forEach((el) => el.addEventListener("change", () => { LS.set("opts", readOpts()); $$(".presets button").forEach((b) => b.classList.remove("on")); updateWgtInfo(); if (el.closest('[data-page="grid"]')) syncDensPick(); }));
   $("#densPick").addEventListener("change", (e) => {
     if (e.target.value === "") { $("[data-opt=density]").focus(); return; }
     $("[data-opt=density]").value = e.target.value; LS.set("opts", readOpts()); updateDensInfo();
@@ -1643,12 +1665,18 @@ function bind() {
     if (e.key === "F5" || (e.ctrlKey && e.key === "Enter")) { e.preventDefault(); runInversion(); return; }
     if (e.key === "Escape") {
       if (!$("#help").hidden || !$("#about").hidden) { $("#help").hidden = true; $("#about").hidden = true; return; }
+      if (PR.open) { closePrep(); return; }
       if (S.batch && S.batch.running) stopBatch(); else if (S.running) stopInversion(); else if (!$("#xwin").hidden) toggleXwin(false); else if (S.sel.size) clearSelection();
       return;
     }
     if (e.ctrlKey && e.key.toLowerCase() === "o") { e.preventDefault(); pickWorkDir(); return; }
     if (e.ctrlKey && e.key.toLowerCase() === "f") { e.preventDefault(); $("#filter").focus(); $("#filter").select(); return; }
     if (typing) return;
+    if (!e.ctrlKey && (e.key === "p" || e.key === "P")) { PR.open ? closePrep() : openPrep(); return; }
+    if (PR.open) {      // arkadaki sayfanın kısayolları bu pencere açıkken çalışmaz
+      if (e.ctrlKey && e.key.toLowerCase() === "z") { e.preventDefault(); prepUndo(); } else if (e.key === "t" || e.key === "T") nextTheme(() => { drawAll(); drawPrep(); });
+      return;
+    }
     if (e.key === "e" || e.key === "E") $("#btnEdit").click();
     else if (e.key === "s" || e.key === "S") $("#btnSettings").click();
     else if (e.key === "t" || e.key === "T") nextTheme(drawAll);

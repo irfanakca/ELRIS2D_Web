@@ -17,6 +17,7 @@
       <button id="btnStop" title="Durdur (Esc)" disabled>■ Durdur</button>
     </div>
     <div class="tb-group">
+      <button id="btnPrep" class="toggle" title="Veri hazırlama: ters çözümden önce kötü verileri ve elektrotları bul, gözden geçir, çıkar (P)">🔍<span class="lbl2"> Veri hazırlama</span></button>
       <button id="btnEdit" class="toggle" title="Kötü veri ayıklama modu: psödokesitte noktalara tıkla (E)">✎ Veri ayıkla</button>
       <button id="btnTrim" title="Son ters çözümde hatası eşikten büyük verileri çıkar" disabled>✂ Hatalıları çıkar</button>
       <button id="btnResetMask" title="Tüm çıkarılan verileri geri al" disabled>↺</button>
@@ -175,6 +176,13 @@
           <span><input type="number" data-opt="l1_cutoff" step="0.01" min="0.001"> / <input type="number" data-opt="l1_cutoff_model" step="0.01" min="0.001"></span></label>
       </div>
       <div class="set-sec">
+        <h4>Veri ağırlığı</h4>
+        <label title="CERES ölçüm hatası: veri dosyasının yanındaki ölçüm raporundan (aynı adlı .txt) her ölçünün hatası okunur (STD, yoksa STD_SNR); hatası büyük olan ölçü çözümü daha az etkiler. Rapor yoksa eşit ağırlık kullanılır.">Ağırlık
+          <select data-opt="weighting"><option value="none">Eşit</option><option value="ceres">CERES ölçüm hatası</option></select></label>
+        <label title="Her ölçünün hatasına eklenen en küçük hata. Cihazın bildirdiği hata çok küçükse (ör. % 0.1) birkaç ölçünün çözüme egemen olmasını önler; ağ ve 2B model varsayımının hatasını temsil eder.">Taban hata (%) <input type="number" data-opt="err_floor" step="0.5" min="0.1" max="50"></label>
+        <div class="hint" id="wgtInfo"></div>
+      </div>
+      <div class="set-sec">
         <h4>Çözücü ve yakınsama</h4>
         <label>Jacobian
           <select data-opt="jacobian">
@@ -280,6 +288,54 @@
     <canvas id="crossBig"></canvas>
     <div class="xw-foot" id="xwHint"></div>
   </div>
+  <!-- veri hazırlama: ters çözümden önce kötü verilerin ayıklanması -->
+  <div id="prep" hidden>
+    <div class="pr-head"><b>Veri hazırlama</b><span class="pr-info" id="prInfo"></span>
+      <span class="pr-help"><b>tıkla</b> = çıkar / geri al · <b>sürükle</b> = alanı çıkar · <b>Alt+sürükle</b> = alanı geri al</span>
+      <button id="prUndo" title="Son işlemi geri al (Ctrl+Z)">↶ Geri al</button>
+      <button id="prReset" title="Tüm çıkarılan verileri geri al">↺ Tümünü geri al</button>
+      <button id="prSave" title="Kalan verileri yeni bir .dat dosyasına kaydet; özgün dosya değişmez. CERES raporu varsa kopyası da yazılır.">💾 Kopyasını kaydet</button>
+      <button id="prClose" class="primary" title="Pencereyi kapat; çıkarılan veriler ters çözümde kullanılmaz (Esc)">Bitti</button></div>
+    <div class="pr-body">
+      <div class="pr-left">
+        <div class="pr-t">Yapma kesit</div>
+        <canvas id="prPseudo"></canvas>
+        <div class="pr-t" title="Her seviye (aynı a ve n) ayrı bir eğridir; düşey eksen logaritmik ve bütün seviyelerde aynı ölçektedir. Kırmızı: şüpheli, çarpı: çıkarılmış.">Seviye profilleri <span class="pr-sub">görünür özdirenç (log), her eğri bir seviye</span></div>
+        <div class="pr-scroll"><canvas id="prProf"></canvas></div>
+        <div class="pr-t">Elektrotlar <span class="pr-sub" id="prLegend">şüpheli veri oranı: <i class="k c"></i>akım elektrodu olarak <i class="k p"></i>gerilim elektrodu olarak</span>
+          <span class="seg" id="prBarSeg"><button data-bar="sus">Şüpheli oranı</button><button data-bar="rc" title="CERES raporundaki RC = Vout / I: akım devresinin toplam direnci. Yalnızca akım elektrotlarını anlatır.">Akım devresi direnci (RC)</button></span></div>
+        <canvas id="prBars"></canvas>
+      </div>
+      <div class="pr-right">
+        <div class="pr-sec pr-lim">
+          <h4>Ölçütler <button id="prDefaults" class="mini-btn" title="Eşikleri varsayılana döndür">Varsayılan</button></h4>
+          <label><input type="checkbox" data-on="neg" checked><span>Sıfır ya da negatif ρa</span><i></i><b data-cnt="neg"></b></label>
+          <label title="Aynı seviyedeki iki komşu ölçüden beklenen değere göre oran farkı (40: 1.4 kat büyük ya da küçük). Yanal süreksizlikler de sapma üretir: önerileri gözden geçirin."><input type="checkbox" data-on="dev" checked><span>Komşularından sapma (%) &gt;</span><input type="number" data-lim="dev" value="40" min="1" step="5"><b data-cnt="dev"></b></label>
+          <label title="Geometrik faktör / elektrot aralığı. Büyük değerde ölçülen gerilim çok küçüktür."><input type="checkbox" data-on="k" checked><span>Geometrik faktör k/a &gt;</span><input type="number" data-lim="k" value="2000" min="1" step="100"><b data-cnt="k"></b></label>
+          <label title="Aynı elektrotlarla yinelenen ölçülerin farkı. Her gruptan en güvenilir ölçü bırakılır, ötekiler önerilir."><input type="checkbox" data-on="rep" checked><span>Tekrar ölçü farkı (%) &gt;</span><input type="number" data-lim="rep" value="10" min="0" step="1"><b data-cnt="rep"></b></label>
+          <div id="prCeres">
+            <div class="pr-ceres">CERES raporu <span id="prCeresInfo"></span></div>
+            <label><input type="checkbox" data-on="snr" checked><span>Sinyal / gürültü SNR (dB) &lt;</span><input type="number" data-lim="snr" value="20" step="5"><b data-cnt="snr"></b></label>
+            <label title="STD (tekrar sapması); yoksa STD_SNR (SNR'den türetilmiş belirsizlik)"><input type="checkbox" data-on="err" checked><span>Ölçü hatası (%) &gt;</span><input type="number" data-lim="err" value="5" min="0" step="1"><b data-cnt="err"></b></label>
+            <label><input type="checkbox" data-on="dv" checked><span>Gerilim |dV| (mV) &lt;</span><input type="number" data-lim="dv" value="0.5" min="0" step="0.1"><b data-cnt="dv"></b></label>
+            <label><input type="checkbox" data-on="i" checked><span>Akım (mA) &lt;</span><input type="number" data-lim="i" value="5" min="0" step="1"><b data-cnt="i"></b></label>
+            <label title="RC = Vout / I: akım devresinin toplam direnci (akım elektrotlarının temas direnci + yer)"><input type="checkbox" data-on="rc" checked><span>Akım devresi direnci (Ω) &gt;</span><input type="number" data-lim="rc" value="5000" min="0" step="500"><b data-cnt="rc"></b></label>
+          </div>
+        </div>
+        <div class="pr-sec pr-grow">
+          <h4><label title="Önerilerin tümünü işaretle / işaretini kaldır"><input type="checkbox" id="prAll" checked> Şüpheli veriler</label></h4>
+          <div id="prList"></div>
+          <button id="prRemove" class="primary" title="Yalnızca işaretli öneriler çıkarılır; geri alınabilir"></button>
+        </div>
+        <div class="pr-sec">
+          <h4>Elektrot denetimi</h4>
+          <div class="hint" id="prBad"></div>
+          <div id="prElec" hidden><div id="prElecInfo"></div>
+            <button class="mini-btn" data-role="c"></button> <button class="mini-btn" data-role="p"></button> <button class="mini-btn" data-role=""></button> <button class="mini-btn" data-role="back">Geri al</button> <button class="mini-btn" title="Seçimi kaldır">✕</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
   <div id="tooltip"></div>
   <div id="help" class="modal" hidden>
     <div class="modal-body">
@@ -293,6 +349,7 @@
         <tr><td>Ctrl+A / Boşluk / Shift+↑↓</td><td>Listede tümünü seç / imleçtekini seç / seçimi genişlet</td></tr>
         <tr><td>F5 · Ctrl+Enter</td><td>Ters çözümü başlat</td></tr>
         <tr><td>Esc</td><td>Durdur / kapat</td></tr>
+        <tr><td>P</td><td>Veri hazırlama penceresi</td></tr>
         <tr><td>E</td><td>Veri ayıklama modu</td></tr>
         <tr><td>← →</td><td>İterasyonlar arasında gezin (grafik üzerinde)</td></tr>
         <tr><td>S</td><td>Ayarlar paneli</td></tr>
@@ -334,5 +391,6 @@
 <script src="i18n.js"></script>
 <script src="theme.js"></script>
 <script src="app.js"></script>
+<script src="prep.js"></script>
 </body>
 </html>

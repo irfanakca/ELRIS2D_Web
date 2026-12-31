@@ -36,7 +36,10 @@ input:focus, select:focus, button:focus-visible { outline: 1px solid var(--acc);
   border-bottom: 1px solid var(--line); flex: none; }
 .brand { font-size: 15px; letter-spacing: .5px; margin-right: 6px; color: var(--fg2); }
 .brand b { color: var(--acc); }
-@media (max-width: 1360px) { #toolbar .lbl { display: none; } .mt-name { visibility: hidden; } }   /* dar ekranda yalnız simge */
+@media (max-width: 1540px) { #toolbar .lbl2 { display: none; } }
+@media (max-width: 1450px) { #toolbar .lbl { display: none; } }
+@media (max-width: 1340px) { #toolbar { gap: 6px; } #toolbar button { padding: 4px 6px; } .tb-group { padding-left: 6px; } }
+@media (max-width: 1360px) { .mt-name { visibility: hidden; } }   /* dar ekranda yalnız simge */
 .logo { color: var(--acc); }
 .brand { display: flex; align-items: center; gap: 7px; cursor: pointer; user-select: none; }
 .logo-img { height: 34px; width: auto; display: block; }
@@ -235,3 +238,42 @@ body.editing #pMeas { box-shadow: inset 0 0 0 1px #f2b134aa; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line2); border-radius: 5px; border: 2px solid var(--bg2); }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* veri hazırlama penceresi */
+#prep { position: fixed; z-index: 45; left: 0; right: 0; top: 47px; bottom: 0; background: var(--bg); display: flex; flex-direction: column; }
+#prep[hidden], #prElec[hidden], #prBarSeg[hidden], #prLegend[hidden] { display: none; }
+.pr-head { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--bg2); border-bottom: 1px solid var(--line); }
+.pr-head > b { font-size: 14px; }
+.pr-info { font-family: var(--mono); font-size: 11.5px; color: var(--acc); white-space: nowrap; }
+.pr-help { flex: 1; min-width: 0; text-align: right; font-size: 11.5px; color: var(--fg3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-right: 8px; }
+.pr-help b { color: var(--fg2); font-weight: 600; }
+.pr-body { flex: 1; min-height: 0; display: flex; }
+.pr-left { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 4px 0 6px 8px; }
+.pr-t { flex: none; display: flex; align-items: center; gap: 10px; font-size: 12px; font-weight: 600; padding: 4px 4px 2px; }
+.pr-sub { font-weight: 400; color: var(--fg3); font-size: 11.5px; }
+.pr-t .seg { margin-left: auto; margin-right: 14px; }
+.pr-sub .k { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin: 0 4px 0 8px; }
+.pr-sub .k.c { background: var(--acc); } .pr-sub .k.p { background: var(--warn); }
+#prPseudo { flex: none; width: 100%; height: 22%; min-height: 110px; display: block; cursor: crosshair; }
+.pr-scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: auto; }
+#prProf { width: 100%; display: block; cursor: crosshair; }
+#prBars { flex: none; width: 100%; height: 130px; display: block; cursor: pointer; }
+.pr-right { flex: none; width: 330px; border-left: 1px solid var(--line); background: var(--bg2); display: flex; flex-direction: column; min-height: 0; }
+.pr-sec { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.pr-sec h4 { margin: 0 0 5px; font-size: 12px; display: flex; align-items: center; justify-content: space-between; }
+.pr-sec h4 label { display: flex; align-items: center; gap: 6px; }
+.pr-sec .hint { font-size: 11.5px; color: var(--fg2); }
+.pr-lim > label, #prCeres label { display: grid; grid-template-columns: 18px 1fr 70px 30px; align-items: center; gap: 4px; font-size: 12px; padding: 1px 0; }
+.pr-lim input[type=number] { width: 70px; padding: 1px 4px; }
+.pr-lim label b { text-align: right; font-family: var(--mono); font-weight: 600; font-size: 11.5px; }
+.pr-ceres { margin: 6px 0 2px; padding-top: 5px; border-top: 1px dashed var(--line2); font-size: 11.5px; font-weight: 600; }
+.pr-ceres span { font-weight: 400; color: var(--fg2); display: block; overflow-wrap: anywhere; }
+#prCeres.off label { display: none; }
+.pr-grow { flex: 1; min-height: 120px; display: flex; flex-direction: column; }
+#prList { flex: 1; min-height: 0; overflow-y: auto; margin: 0 -6px 6px; }
+.pr-row { display: flex; gap: 6px; align-items: flex-start; padding: 2px 6px; border-radius: 4px; font-size: 12px; cursor: pointer; }
+.pr-row:hover { background: var(--bg3); }
+.pr-row input { margin-top: 3px; flex: none; }
+.pr-row small { display: block; color: var(--err); font-size: 11px; }
+#prElecInfo { font-size: 12px; margin: 6px 0 4px; }
+#prElec .mini-btn { margin-bottom: 3px; }
