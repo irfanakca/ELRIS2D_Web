@@ -33,6 +33,8 @@ class InvOptions:
     constraint: str = "perturbation"  # "perturbation" (model değişimi, klasik) | "model" (daha pürüzsüz model)
     data_norm: str = "L2"           # "L2" | "L1"
     model_norm: str = "L2"          # "L2" | "L1" (bloklu/keskin sınırlar)
+    weighting: str = "none"         # veri ağırlığı: "none" (eşit) | "ceres" (ölçü hatasına göre; Survey.err gerekir)
+    err_floor: float = 2.0          # ağırlıkta ölçü hatasına eklenen taban, % (ağ ve model hatası)
     l1_cutoff: float = 0.05         # veri için robust epsilon
     l1_cutoff_model: float = 0.02   # model için robust epsilon
     jacobian: str = "full"          # "full" | "quasi" (2 iterasyondan sonra Broyden)
@@ -62,11 +64,26 @@ class IterResult:
     rho_calc: list
     time: float
     step: float = 1.0
+    wrms: float | None = None       # ağırlıklı RMS (yalnız ağırlıklı ters çözümde)
 
 
 def rms_percent(d_obs, d_calc, w=None):
     r = np.log(d_obs) - np.log(d_calc)
-    return 100.0 * np.sqrt(np.mean(r ** 2))
+    return 100.0 * np.sqrt(np.mean(r ** 2 if w is None else w * r ** 2))
+
+
+def data_weights(err, floor: float):
+    """Ölçü hatasından (%) veri ağırlıkları  w = 1/(err² + floor²), ortalaması 1.
+
+    Taban hata, çok küçük cihaz hatalarının (ör. %0,1) çözüme egemen olmasını önler: ağ ve 2B model varsayımı
+    zaten bundan büyük hata taşır. Hatası bilinmeyen veri, bilinenlerin ortanca hatasını alır."""
+    e = np.asarray(err, float)
+    ok = np.isfinite(e) & (e >= 0)
+    if not ok.any():
+        return None
+    e = np.where(ok, e, np.median(e[ok]))
+    w = 1.0 / (e ** 2 + max(float(floor or 0.0), 0.1) ** 2)
+    return w / np.mean(w)
 
 
 def roughness(model: ModelGrid, vh_ratio: float, depth_damping: float):
@@ -130,6 +147,7 @@ class Inversion:
             self.C, self.cw, self.nh = roughness(self.model, o.vh_ratio, o.depth_damping)
         self.history: list[IterResult] = []
         self.J = None
+        self.w = data_weights(survey.err, o.err_floor) if o.weighting == "ceres" and survey.err is not None else None
         self.cancelled = False
 
     # ---- yardımcılar
@@ -148,8 +166,12 @@ class Inversion:
         m = m0.copy()
         t0 = time.time()
         f, J = self._fwd(m, jac=True)
-        rms = rms_percent(s.rho, f)
-        self.history = [IterResult(0, rms, o.damping0, np.exp(m).tolist(), f.tolist(), time.time() - t0)]
+        w = self.w                                         # None: eşit ağırlık
+        fit = lambda calc: rms_percent(s.rho, calc, w)     # adım ve yakınsama kararları bu ölçüyle
+        show = lambda calc, q: dict(rms=q) if w is None else dict(rms=rms_percent(s.rho, calc), wrms=q)
+        rms = fit(f)
+        self.history = [IterResult(it=0, lam=o.damping0, rho=np.exp(m).tolist(), rho_calc=f.tolist(),
+                                   time=time.time() - t0, **show(f, rms))]
         if callback:
             callback(self.history[-1])
         lam = o.damping0
@@ -160,6 +182,9 @@ class Inversion:
             ti = time.time()
             r = d - np.log(f)
             wd = np.ones_like(r) if o.data_norm == "L2" else _irls(r, o.l1_cutoff)
+            if w is not None:
+                wd = wd * w
+                wd = wd / np.mean(wd)
             Cm = C @ m
             rw = cw.copy()
             if o.model_norm == "L1":
@@ -185,12 +210,12 @@ class Inversion:
             m_new = self._clip(m + dm)
             need_jac = o.jacobian == "full" or it < 2
             f_new, J_new = self._fwd(m_new, jac=need_jac)
-            rms_new = rms_percent(s.rho, f_new)
+            rms_new = fit(f_new)
             if o.line_search and rms_new > rms * (1 - 0.004):
                 # parabolik çizgi araması: 0, 0.5, 1
                 m_h = self._clip(m + 0.5 * dm)
                 f_h, _ = self._fwd(m_h)
-                rms_h = rms_percent(s.rho, f_h)
+                rms_h = fit(f_h)
                 y0, y1, y2 = rms, rms_h, rms_new
                 den = (y0 - 2 * y1 + y2)
                 a_opt = 0.5 * (3 * y0 - 4 * y1 + y2) / (2 * den) * 2 if den > 0 else 0.5
@@ -199,7 +224,7 @@ class Inversion:
                 if abs(a_opt - 0.5) > 0.05 and abs(a_opt - 1.0) > 0.05:
                     m_a = self._clip(m + a_opt * dm)
                     f_a, _ = self._fwd(m_a)
-                    cand.append((rms_percent(s.rho, f_a), a_opt, m_a, f_a))
+                    cand.append((fit(f_a), a_opt, m_a, f_a))
                 best = min(cand, key=lambda c: c[0])
                 if best[0] < rms_new:
                     rms_new, step, m_new, f_new = best
@@ -213,7 +238,8 @@ class Inversion:
             m, f, J = m_new, f_new, J_new
             prev = rms
             rms = rms_new
-            self.history.append(IterResult(it, rms, lam, np.exp(m).tolist(), f.tolist(), time.time() - ti, step))
+            self.history.append(IterResult(it=it, lam=lam, rho=np.exp(m).tolist(), rho_calc=f.tolist(),
+                                           time=time.time() - ti, step=step, **show(f, rms)))
             if callback:
                 callback(self.history[-1])
             lam = max(o.damping_min, lam * o.damping_decay)

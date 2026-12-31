@@ -48,6 +48,7 @@ class Survey:
     # dosyadaki yerler (0 tabanlı satır): veri sayısı satırı ve her ölçünün satırı; write_subset kullanır
     count_line: int = -1
     data_lines: list = field(default_factory=list)
+    err: np.ndarray | None = None   # ölçü hatası, % (CERES raporundan); verilirse ters çözüm ağırlıklı yapılır
 
     @property
     def n(self) -> int:
