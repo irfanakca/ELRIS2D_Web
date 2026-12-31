@@ -18,7 +18,8 @@ a = Analysis(
     [os.path.join(SPECPATH, "launcher.py")],
     pathex=[ROOT],
     datas=[(os.path.join(ROOT, "elris2d_web", "web"), "elris2d_web/web"),
-           (os.path.join(ROOT, "samples", "*.dat"), "samples")],      # örnek CERES verileri
+           (os.path.join(ROOT, "samples", "*.dat"), "samples"),       # örnek CERES verileri
+           (os.path.join(ROOT, "samples", "*.txt"), "samples")],      # yapay örneklerin ölçüm raporları
     hiddenimports=[],
     excludes=EXCLUDES,
     noarchive=False,
