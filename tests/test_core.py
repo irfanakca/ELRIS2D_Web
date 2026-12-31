@@ -238,6 +238,24 @@ def test_volume_coverage():
     assert build_volume(lines, n_levels=8).margin is None
 
 
+def test_band_surface():
+    """Eşik hacmi: bütün hacim kutu gibi kapanır; sınırlar arasında kalan bölge doğru yerde kesilir."""
+    from elris2d_web.core.geo import band_surface, isosurface
+    x, y, z = np.arange(6) * 0.5, np.arange(5) * 0.5, np.arange(4) * 1.0 + 1
+    vol = np.broadcast_to(z[:, None, None], (4, 5, 6)).copy()
+    area = lambda T: 0.5 * np.linalg.norm(np.cross(T[:, 1, :3] - T[:, 0, :3], T[:, 2, :3] - T[:, 0, :3]), axis=1).sum()
+    T = band_surface(vol, x, y, z, attrs=(vol * 2,))
+    assert T.shape[2] == 5 and np.isclose(area(T), 2 * (2.5 * 2 + 2.5 * 3 + 2 * 3))
+    assert np.allclose(T[..., 3], T[..., 2]) and np.allclose(T[..., 4], 2 * T[..., 2])
+    B = band_surface(vol, x, y, z, 1.4, 3.25)
+    assert np.isclose(B[..., 2].min(), 1.4) and np.isclose(B[..., 2].max(), 3.25)
+    assert np.isclose(area(B), 2 * (2.5 * 2 + 2.5 * 1.85 + 2 * 1.85))
+    assert len(band_surface(vol, x, y, z, 8, 9)) == 0
+    vol[:, :, 0] = np.nan                       # boş kenar: yüzey ilk dolu düğümde
+    assert np.isclose(band_surface(vol, x, y, z)[..., 0].min(), 0.5)
+    assert np.isclose(area(isosurface(vol, x, y, z, 2.5)), 2.0 * 2.0)
+
+
 def test_quit_and_port_choice(monkeypatch):
     """Kapat düğmesi: süren iş varken sorar; JSON dışı istek kapatamaz. Dolu portta ikinci sunucu açılmaz."""
     import threading
