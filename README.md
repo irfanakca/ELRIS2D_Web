@@ -89,7 +89,8 @@ elris2d-web --dir samples
 * **🗺 Harita / 3B** (ayrı sayfa): paralel / dağınık hatlar `.loc` dosyalarıyla (başlangıç–bitiş ya da
   elektrot başına x y) konumlanır. Konum yoksa başlangıç noktası, azimut ve hat aralığından `.loc` üretilir.
   Hatların kayıtlı ters çözümlerinden derinlik dilimi haritaları ve 3B hacim oluşturulur.
-  3B görünümde izoyüzeyler ile X/Y/derinlik kesitleri gösterilir; düşey abartma ayarlanabilir.
+  3B görünümde izoyüzeyler, iki özdirenç sınırı arasında kalan hacim (eşik), saydamlığı ayarlanabilen
+  X/Y/derinlik kesitleri ve hacmin dış yüzeyleri (kutu) gösterilir; düşey abartma ayarlanabilir.
   Dilimlere ve 3B kesitlere ızgara ve (değerli) kontur çizgileri eklenebilir. Ölçümlerin görmediği köşe
   bölgeleri soluk gösterilir; dilimler yakınlaştırılabilir ve hareketli GIF olarak kaydedilebilir.
   PNG ve hacim CSV (x, y, derinlik, ρ) olarak dışa aktarılabilir.
