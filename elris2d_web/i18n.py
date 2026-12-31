@@ -109,6 +109,7 @@ EN = {
         "no usable line (every line needs a .loc file and a saved inversion)",
     "Hacmi kaydet": "Save volume",
     "hacim bulunamadı; yeniden oluşturun": "volume not found; build it again",
+    "eşik sınırları sayı olmalı": "the threshold limits must be numbers",
     "Hacim aç": "Open volume",
     "Dosya penceresi açılamadı: ": "Could not open the file dialog: ",
     "hacim bulunamadı": "volume not found",

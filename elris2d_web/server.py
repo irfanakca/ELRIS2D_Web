@@ -1018,6 +1018,29 @@ def geo_iso():
     return jsonify({"surfaces": out})
 
 
+@app.post("/api/geo/band")
+def geo_band():
+    """Alt–üst özdirenç sınırları arasında kalan hacmin yüzeyi; sınır yoksa bütün hacmin dış yüzeyi."""
+    from .core.geo import band_surface
+    js = request.json
+    rec = VOLS.get(js.get("id"))
+    if not rec:
+        return jsonify({"error": tr("hacim bulunamadı; yeniden oluşturun")}), 404
+    try:
+        lo, hi = (np.log10(float(js[k])) if js.get(k) not in (None, "") and float(js[k]) > 0 else None for k in ("lo", "hi"))
+    except (TypeError, ValueError):
+        return jsonify({"error": tr("eşik sınırları sayı olmalı")}), 400
+    V = rec["vol"]
+    x, y, z, vol = V.x - V.x[0], V.y - V.y[0], V.z, V.log10
+    mar = np.zeros_like(vol) if V.margin is None else V.margin
+    for _ in range(4):
+        T = band_surface(vol, x, y, z, lo, hi, (mar,))
+        if len(T) <= 700_000:
+            break
+        x, y, vol, mar = x[::2], y[::2], vol[:, ::2, ::2], mar[:, ::2, ::2]     # çok büyük hacim: seyrelt
+    return jsonify({"n": int(len(T)), "data": _b64(T.reshape(-1))})
+
+
 @app.get("/api/geo/export/<vid>")
 def geo_export(vid):
     rec = VOLS.get(vid)
