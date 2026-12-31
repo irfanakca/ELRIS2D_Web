@@ -818,7 +818,7 @@ def _line_info(path: str) -> dict:
 def _line_grid(path: str):
     """Kayıtlı ters çözüm modelini düzenli x–derinlik ızgarasına alır ve .loc ile
     (doğu, kuzey)'ye taşır."""
-    from .core.geo import read_loc, loc_path_for, LineGrid
+    from .core.geo import read_loc, loc_path_for, LineGrid, coverage_margin
     s = read_dat(path)
     el = np.sort(s.electrodes()[:, 0])
     rec = _read_record(path)
@@ -832,8 +832,12 @@ def _line_grid(path: str):
     # hat boyunca ~ elektrot aralığının 1/4'ü kadar örnek yeter
     keep = max(1, int(round(g["nx"] / max(4 * (len(el) - 1), 2))))
     gx, G = gx[::keep], G[:, ::keep]
+    use, doi = np.ones(s.n, bool), median_depth(s)
+    use[[i for i in rec.get("mask") or [] if 0 <= i < s.n]] = False
+    zb = float(rec["model"].get("zb") or gz[-1])
+    M = coverage_margin(gx, gz, s.midpoints()[use], doi[use], float(el[0]), float(el[-1]), zb)
     return LineGrid(os.path.splitext(os.path.basename(path))[0], L.positions(gx, el), gz, G,
-                    L.positions(el, el), rec["history"][-1].get("rms")), float(np.nanmax(median_depth(s)))
+                    L.positions(el, el), rec["history"][-1].get("rms"), M), float(np.nanmax(doi))
 
 
 def _b64(a) -> str:
@@ -923,6 +927,7 @@ def _register_volume(V, names, rms) -> dict:
         "id": vid, "origin": [ox, oy], "step": float(V.x[1] - V.x[0]) if len(V.x) > 1 else 1.0,
         "nx": len(V.x), "ny": len(V.y), "nz": len(V.z), "depths": V.z.tolist(),
         "halfwidth": V.halfwidth, "data": _b64(V.log10),
+        "cover": None if V.margin is None else _b64(V.margin),
         "range": [float(np.percentile(fin, 2)), float(np.percentile(fin, 98))] if fin.size else [0, 3],
         "minmax": [float(fin.min()), float(fin.max())] if fin.size else [0, 3],
         "traces": [{"name": n, "xy": (np.asarray(P) - [ox, oy]).round(3).tolist()} for n, P in V.traces],
