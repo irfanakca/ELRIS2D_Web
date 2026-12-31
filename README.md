@@ -67,6 +67,14 @@ Windows'ta kaynak klasördeki `ELRIS2D_Web.bat` dosyasına çift tıklamak da ye
 | `04_BOLU_002.dat` | 64 | 651 | 10 | 25,6 → 5,5 % |
 | `05_ERT_0155_ANKARA.dat` | 48 | 304 | 1 | 26,4 → 2,1 % |
 
+İki dosya daha vardır; bunlar **ölçüm değil, yapay veridir** ve veri hazırlama penceresini denemek içindir.
+Yanlarındaki `.txt` dosyaları CERES ölçüm raporu biçimindedir:
+
+| Dosya | Bilerek bozulan |
+|---|---|
+| `06_YAPAY_bozuk_veri.dat` | gürültülü bir gerilim elektrodu (24), 12 sıçrama, 2 negatif değer, tutmayan 4 tekrar |
+| `07_YAPAY_temas_direnci.dat` | temas direnci çok yüksek iki akım elektrodu (9 ve 20), 3 sıçrama |
+
 ```bash
 elris2d-web --dir samples
 ```
@@ -81,6 +89,11 @@ elris2d-web --dir samples
 * Ölçülen / hesaplanan yapma kesitler ve model; gerçek ölçek, duyarlılık maskesi,
   renk paletleri (ters çevrilebilir; EarthImager'ın 16 renkli skalası dahil), veri ve model için ayrı (oto/elle) renk ölçekleri,
   kesitlerin sağında dikey renk çubukları, değer etiketli kontur çizgileri
+* **🔍 Veri hazırlama** (ters çözümden önce): her seviyenin (aynı a ve n) profili alt alta çizilir; şüpheli ölçüler
+  gerekçesiyle listelenir (sıfır/negatif değer, komşularından sapma, çok büyük geometrik faktör, tutmayan tekrar ölçü)
+  ve elektrot başına şüpheli veri oranı gösterilir. Eşikler ayarlanabilir; onaylanmayan hiçbir veri çıkarılmaz, işlemler geri alınabilir
+* CERES ölçüm raporu (`.dat` ile aynı adlı `.txt`) varsa kendiliğinden bulunur: SNR, ölçü hatası, gerilim, akım ve
+  akım devresi direnci (RC) denetime katılır; istenirse ters çözümde veriler ölçü hatalarına göre ağırlıklandırılır
 * Veri ayıklama (tıkla/sürükle), hatalı veri çıkarma, ölçülen–hesaplanan çapraz grafiği, ayıklanmış verinin `.dat` kopyasını kaydetme, XYZ / blok / veri dışa aktarma, PNG
 * Toplu ters çözüm: dosya listesinde Ctrl+tık / Shift+tık (ya da Ctrl+A) ile birden çok dosya
   seçilir, **▶ Seçilenleri çöz** hepsini aynı ayarlarla sırayla çözer ve her sonucu dosyanın yanına kaydeder
@@ -108,6 +121,8 @@ Henüz desteklenmeyenler: kuyu (borehole) verileri, ekvatoryal dipol-dipol.
 | Modül | İçerik |
 |---|---|
 | `elris2d_web/core/datfile.py` | `.DAT` okuyucu |
+| `elris2d_web/core/ceres.py` | CERES ölçüm raporu okuyucu |
+| `elris2d_web/core/qc.py` | Ters çözüm öncesi veri denetimi: şüpheli ölçüler ve elektrotlar |
 | `elris2d_web/core/fwd.py` | 2.5B FEM düz çözüm, karışık sınır koşulu, dalga sayısı kuadratürü, sayısal geometrik faktör, karşıtlık ilkesiyle Jacobian |
 | `elris2d_web/core/fastlapack.py` | Bantlı Cholesky (LAPACK dpbtrf/dpbtrs) — ctypes ile GIL'siz, çok çekirdekli; bulunamazsa scipy'ye düşer |
 | `elris2d_web/core/inversion.py` | Düzgünlük kısıtlı Gauss-Newton, L1/L2, Broyden, doğrusal IP ters çözümü |
@@ -124,7 +139,7 @@ pytest -q                 # sentetik testler, veri dosyası gerekmez
 
 ↑↓ dosyalar · Enter aç · Backspace üst klasör · Ctrl+F filtre · Ctrl+O klasör seç ·
 Ctrl+tık / Shift+tık / Ctrl+A / Boşluk çoklu seçim ·
-F5 ters çözüm · Esc durdur · E veri ayıklama · ←→ iterasyonlar · S ayarlar · T tema ·
+F5 ters çözüm · Esc durdur · P veri hazırlama · E veri ayıklama · ←→ iterasyonlar · S ayarlar · T tema ·
 R renk ölçeğini ters çevir
 
 ## Geliştiren
