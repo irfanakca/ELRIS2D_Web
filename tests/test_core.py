@@ -8,6 +8,8 @@ import os
 import numpy as np
 import pytest
 
+import yapay_ceres
+
 from elris2d_web import i18n
 from elris2d_web.core.datfile import read_dat, write_subset, geometric_factor
 from elris2d_web.core.fwd import Forward, make_model
@@ -284,6 +286,118 @@ def test_quit_and_port_choice(monkeypatch):
         s.shutdown()
 
 
+# ---------------------------------------------------------------- veri hazırlama, CERES raporu, ağırlık
+def test_ceres_report_and_check(tmp_path):
+    """Raporun okunması (boş STD hücreleri dahil), bozuk ölçülerin ve elektrotların bulunması."""
+    from elris2d_web.core import ceres, qc
+    p = str(tmp_path / "bozuk.dat")
+    truth, _ = yapay_ceres.make(p, **yapay_ceres.SAMPLES["06_YAPAY_bozuk_veri.dat"])
+    s = read_dat(p)
+    r = ceres.load(p, s)
+    assert r.matched == s.n and np.all(np.isfinite(r.err)) and np.all(np.isnan(r.values["std"]))
+    c = qc.check(s, r)
+    found = set(c["suspect"])
+    for k in ("poor", "spike", "neg"):
+        assert set(truth[k]) <= found, k
+    everything = set(np.concatenate(list(truth.values())))
+    assert len(everything - found) <= 1 and len(found - everything) <= 5
+    assert [(b["e"], b["role"]) for b in c["electrodes"]["bad"]] == [(23, "p")]
+    # çıkarılanlar yeniden önerilmez; kapalı denetim öneri üretmez
+    assert not found & set(qc.check(s, r, removed=list(found))["suspect"])
+    assert not len(qc.check(s, None, (), dict.fromkeys(qc.DEFAULTS))["suspect"])
+
+    p = str(tmp_path / "temas.dat")
+    truth, _ = yapay_ceres.make(p, **yapay_ceres.SAMPLES["07_YAPAY_temas_direnci.dat"])
+    s = read_dat(p)
+    r = ceres.load(p, s)
+    assert r.matched == s.n and 0 < np.isnan(r.values["std"]).sum() < s.n and np.all(np.isfinite(r.err))
+    c = qc.check(s, r)
+    assert set(c["flags"]["rc"]) == set(truth["rc"])
+    assert {(b["e"], b["role"]) for b in c["electrodes"]["bad"]} == {(8, "c"), (19, "c")}
+
+
+def test_ceres_wrong_report(tmp_path):
+    """Başka bir ölçümün raporu ya da sıradan bir .txt kullanılmaz."""
+    from elris2d_web.core import ceres
+    a, b = tmp_path / "a.dat", tmp_path / "b.dat"
+    yapay_ceres.make(str(a), seed=1)
+    yapay_ceres.make(str(b), spikes=5, seed=2)
+    (tmp_path / "a.txt").write_bytes((tmp_path / "b.txt").read_bytes())
+    s = read_dat(str(a))
+    s.rho = s.rho * 1.5
+    assert ceres.load(str(a), s) is None
+    (tmp_path / "a.txt").write_text("CERES notları", encoding="utf-8")
+    assert ceres.load(str(a), read_dat(str(a))) is None
+    (tmp_path / "a.txt").unlink()
+    assert ceres.load(str(a), read_dat(str(a))) is None
+
+
+def test_ceres_copy_keeps_report(tmp_path):
+    """Ayıklanmış kopyanın yanına raporun kopyası da yazılır; başka bir .txt'nin üzerine yazılmaz."""
+    from elris2d_web import server
+    from elris2d_web.core import ceres
+    src, dst = str(tmp_path / "a.dat"), str(tmp_path / "k.dat")
+    yapay_ceres.make(src, repeats=3, seed=3)
+    n = read_dat(src).n
+    before = (tmp_path / "a.txt").read_bytes()
+    c = server.app.test_client()
+    post = lambda mask: c.post("/api/savecopy", json={"src": src, "n": n, "mask": mask, "path": dst}).get_json()
+    full = ceres.load(src, read_dat(src))
+    for mask in ([0, 5, 7], [2]):                 # ikincisi kendi kopyasını yeniler
+        assert post(mask)["report"].endswith("k.txt")
+        r = ceres.load(dst, read_dat(dst))
+        assert r.matched == n - len(mask) == len(r.lines)
+        np.testing.assert_array_equal(r.err, np.delete(full.err, mask))
+    (tmp_path / "k.txt").write_text("saha notları", encoding="utf-8")
+    assert post([1])["report"] is None and (tmp_path / "k.txt").read_text(encoding="utf-8") == "saha notları"
+    assert (tmp_path / "a.txt").read_bytes() == before
+
+
+def test_weighting(tmp_path):
+    """Ölçü hatasına göre ağırlık, gürültülü elektrotların modeli bozmasını azaltır; varsayılan çözüm değişmez."""
+    from elris2d_web.core import ceres
+    from elris2d_web.core.inversion import data_weights
+    w = data_weights([0.1, 0.2, np.nan, 50.0], 2.0)
+    np.testing.assert_allclose(w.mean(), 1.0)
+    assert w[3] < 0.01 * w[0] and abs(w[0] / w[1] - 1) < 0.02 and w[2] > w[3]
+    p, temiz = str(tmp_path / "g.dat"), str(tmp_path / "t.dat")
+    yapay_ceres.make(p, bad_pot=(12, 24), seed=1)
+    yapay_ceres.make(temiz, seed=1)
+    ref = np.log(Inversion(read_dat(temiz)).run()[-1].rho)
+    fark = {}
+    for name, kw in (("eşit", {}), ("ceres", {"weighting": "ceres"})):
+        s = read_dat(p)
+        s.err = ceres.load(p, s).err
+        s.rho = np.abs(s.rho)
+        h = Inversion(s, InvOptions(**kw)).run()
+        fark[name] = np.sqrt(np.mean((np.log(h[-1].rho) - ref) ** 2))
+        assert (h[-1].wrms is None) == (name == "eşit")
+    assert fark["ceres"] < 0.5 * fark["eşit"], fark
+
+
+def test_data_check_endpoint(tmp_path):
+    """Pencerenin kullandığı uç nokta; negatif veriyle ters çözüm açık bir hata verir."""
+    import time
+    from elris2d_web import server
+    p = str(tmp_path / "a.dat")
+    yapay_ceres.make(p, negative=2, seed=4)
+    c = server.app.test_client()
+    d = c.post("/api/load", json={"path": p}).get_json()
+    assert d["ceres"]["matched"] == d["n"]
+    q = c.post("/api/qc", json={"path": p, "n": d["n"], "mask": [], "limits": {"dev": None}}).get_json()
+    assert len(q["flags"]["neg"]) == 2 and q["flags"]["dev"] == [] and sum(len(v["idx"]) for v in q["levels"]) == d["n"]
+    assert c.post("/api/qc", json={"path": p, "n": 1}).status_code == 409
+    for mask, status in (([], "hata"), (q["suspect"], "bitti")):
+        jid = c.post("/api/invert", json={"path": p, "options": {"max_iter": 1, "weighting": "ceres"}, "mask": mask}).get_json()["job"]
+        for _ in range(600):
+            r = c.get(f"/api/job/{jid}").get_json()
+            if r["status"] in ("bitti", "hata"):
+                break
+            time.sleep(0.05)
+        assert r["status"] == status, r
+    assert r["weights"]["floor"] == 2.0 and r["history"][-1]["wrms"] > 0
+
+
 @pytest.fixture(autouse=True)
 def _turkish():
     i18n.set_lang("tr")
@@ -301,7 +415,7 @@ def _page_strings():
     src = read("i18n.js")
     d = dict(json.loads("[" + m + "]") for m in re.findall(r'^  (".*?(?<!\\)": ".*"),$', src, re.M)
              for m in [m.replace('": "', '", "', 1)])
-    keys = [json.loads(q) for f in ("app.js", "map.js") for q in re.findall(r'\bT\(("(?:[^"\\]|\\.)*")\)', read(f))]
+    keys = [json.loads(q) for f in ("app.js", "map.js", "prep.js") for q in re.findall(r'\bT\(("(?:[^"\\]|\\.)*")\)', read(f))]
     for f in ("index.html", "map.html"):
         t = re.sub(r"<!--.*?-->|<script.*?</script>", "", read(f), flags=re.S)
         keys += [" ".join(html.unescape(x).split()) for x in re.findall(r">([^<>]+)<", t)]
