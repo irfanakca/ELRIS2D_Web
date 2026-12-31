@@ -347,6 +347,36 @@ _PAIRS = {0b0011: (0, 1, 2, 3), 0b0101: (0, 2, 1, 3), 0b1001: (0, 3, 1, 2),
           0b0110: (1, 2, 0, 3), 0b1010: (1, 3, 0, 2), 0b1100: (2, 3, 0, 1)}
 
 
+def _march(ins, edge):
+    """Marching tetrahedra: ``ins`` (n, 8) küp köşelerinin içeride olup olmadığı; ``edge(rows, a, b)``
+    küp köşeleri a–b arasındaki kesişim. Döndürür: (m, 3, …) üçgenler."""
+    out = []
+    n_idx = np.arange(len(ins))
+    for tet in _TETS:
+        q = ins[:, tet]                     # (n, 4)
+        cnt = q.sum(1)
+        for c in (1, 3):                    # tek köşe ayrık: bir üçgen
+            rows = n_idx[cnt == c]
+            if not len(rows):
+                continue
+            odd = q[rows] if c == 1 else ~q[rows]
+            a = np.argmax(odd, 1)
+            o = _OTHERS[a]
+            out.append(np.stack([edge(rows, tet[a], tet[o[:, i]]) for i in range(3)], 1))
+        rows2 = n_idx[cnt == 2]
+        if len(rows2):
+            bits = (q[rows2] * np.array([1, 2, 4, 8])).sum(1)
+            for m, (pi, qi, ri, si) in _PAIRS.items():
+                rr = rows2[bits == m]
+                if not len(rr):
+                    continue
+                pr, ps = edge(rr, tet[pi], tet[ri]), edge(rr, tet[pi], tet[si])
+                qs, qr = edge(rr, tet[qi], tet[si]), edge(rr, tet[qi], tet[ri])
+                out.append(np.stack([pr, ps, qs], 1))
+                out.append(np.stack([pr, qs, qr], 1))
+    return np.concatenate(out, 0) if out else None
+
+
 def isosurface(vol: np.ndarray, x, y, z, level: float) -> np.ndarray:
     """``vol`` (nz, ny, nx) içinde ``level`` eş-yüzeyi. Döndürür: (m, 3, 3) üçgenler,
     köşe koordinatları (x, y, z) gerçek birimlerde. NaN içeren küpler atlanır."""
@@ -367,36 +397,53 @@ def isosurface(vol: np.ndarray, x, y, z, level: float) -> np.ndarray:
     X, Y, Z = np.asarray(x, float), np.asarray(y, float), np.asarray(z, float)
     cp = np.stack([np.column_stack([X[ii + c[0]], Y[jj + c[1]], Z[kk + c[2]]]) for c in _CORNERS], 1)  # (n,8,3)
 
-    tris = []
-    for tet in _TETS:
-        v = cv[:, tet]                      # (n, 4)
-        p = cp[:, tet]                      # (n, 4, 3)
-        ins = v > level
-        cnt = ins.sum(1)
-        n_idx = np.arange(len(v))
+    def edge(rows, a, b):
+        va, vb = cv[rows, a], cv[rows, b]
+        t = (level - va) / np.where(vb - va == 0, 1e-12, vb - va)
+        return cp[rows, a] + t[:, None] * (cp[rows, b] - cp[rows, a])
+    T = _march(cv > level, edge)
+    return np.zeros((0, 3, 3)) if T is None else T
 
-        def edge(rows, a, b):
-            va, vb = v[rows, a], v[rows, b]
-            t = (level - va) / np.where(vb - va == 0, 1e-12, vb - va)
-            return p[rows, a] + t[:, None] * (p[rows, b] - p[rows, a])
 
-        for c in (1, 3):                    # tek köşe ayrık: bir üçgen
-            rows = n_idx[cnt == c]
-            if not len(rows):
-                continue
-            odd = ins[rows] if c == 1 else ~ins[rows]
-            a = np.argmax(odd, 1)
-            o = _OTHERS[a]
-            tris.append(np.stack([edge(rows, a, o[:, 0]), edge(rows, a, o[:, 1]), edge(rows, a, o[:, 2])], 1))
-        rows2 = n_idx[cnt == 2]
-        if len(rows2):
-            bits = (ins[rows2] * np.array([1, 2, 4, 8])).sum(1)
-            for m, (pi, qi, ri, si) in _PAIRS.items():
-                rr = rows2[bits == m]
-                if not len(rr):
-                    continue
-                pr, ps = edge(rr, pi, ri), edge(rr, pi, si)
-                qs, qr = edge(rr, qi, si), edge(rr, qi, ri)
-                tris.append(np.stack([pr, ps, qs], 1))
-                tris.append(np.stack([pr, qs, qr], 1))
-    return np.concatenate(tris, 0) if tris else np.zeros((0, 3, 3))
+def band_surface(vol: np.ndarray, x, y, z, lo: float | None = None, hi: float | None = None, attrs=()) -> np.ndarray:
+    """``lo <= vol <= hi`` bölgesini saran kapalı yüzey (sınırlar yoksa dolu hacmin tamamı).
+    Bölge içeride ``lo`` / ``hi`` eş-yüzeyleriyle, hacmin kenarında (ızgara sonu ya da NaN) düğümlerden
+    geçen düz kapaklarla kapanır. Döndürür: (m, 3, 4 + len(attrs)); sütunlar x, y, z, değer ve ek alanlar."""
+    na = len(attrs)
+    lo = -np.inf if lo is None else float(lo)
+    hi = np.inf if hi is None else float(hi)
+    P = np.pad(np.asarray(vol, float), 1, constant_values=np.nan)
+    ins = (P >= lo) & (P <= hi)                 # NaN: dışarıda
+    nz, ny, nx = P.shape
+    cnt = np.zeros((nz - 1, ny - 1, nx - 1), np.int8)
+    for i, j, k in _CORNERS:
+        cnt += ins[k:nz - 1 + k, j:ny - 1 + j, i:nx - 1 + i]
+    kk, jj, ii = np.nonzero((cnt > 0) & (cnt < 8))
+    if not len(kk):
+        return np.zeros((0, 3, 4 + na))
+    X, Y, Z = (np.pad(np.asarray(a, float), 1, mode="edge") for a in (x, y, z))
+    F = [np.nan_to_num(P)] + [np.nan_to_num(np.pad(np.asarray(a, float), 1, constant_values=np.nan)) for a in attrs]
+    at = [(kk + c[2], jj + c[1], ii + c[0]) for c in _CORNERS]
+    cv = np.stack([P[q] for q in at], 1)
+    ci = np.stack([ins[q] for q in at], 1)
+    cp = np.stack([np.column_stack([X[q[2]], Y[q[1]], Z[q[0]]] + [f[q] for f in F]) for q in at], 1)
+
+    def edge(rows, a, b):
+        a, b = np.broadcast_to(a, rows.shape), np.broadcast_to(b, rows.shape)
+        sw = ~ci[rows, a]
+        a, b = np.where(sw, b, a), np.where(sw, a, b)       # a içeride, b dışarıda
+        va, vb = cv[rows, a], cv[rows, b]
+        t = np.zeros(len(rows))                              # b boşsa yüzey a düğümünde
+        f = np.isfinite(vb)
+        L = np.where(vb[f] < lo, lo, hi)
+        t[f] = (L - va[f]) / (vb[f] - va[f])
+        return cp[rows, a] + t[:, None] * (cp[rows, b] - cp[rows, a])
+    T = _march(ci, edge)
+    if T is None:
+        return np.zeros((0, 3, 4 + na))
+    n = np.cross(T[:, 1, :3] - T[:, 0, :3], T[:, 2, :3] - T[:, 0, :3])      # düğüme çöken üçgenleri at
+    size = max(np.ptp(np.asarray(a, float)) / max(len(a) - 1, 1) for a in (x, y, z)) or 1.0
+    T = T[np.linalg.norm(n, axis=1) > 1e-9 * size ** 2]
+    if hi - lo > 4e-4:                          # sınır yüzeyi tam renk bandı sınırına düşerse renk titremesin
+        T[..., 3] = np.clip(T[..., 3], lo + 1e-4, hi - 1e-4)
+    return T
