@@ -56,3 +56,4 @@ button.wide { width: 100%; margin-top: 6px; }
 .readout { position: absolute; right: 10px; bottom: 8px; background: color-mix(in srgb, var(--bg2) 85%, transparent);
   border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; pointer-events: none; }
 .readout:empty { display: none; }
+#sliceBtns button { flex: 1; font-size: 12px; padding: 3px 6px; }

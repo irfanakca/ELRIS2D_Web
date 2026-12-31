@@ -77,6 +77,7 @@
           <label>Ölçek (Ω·m)</label>
           <div class="row"><input type="number" id="cMin" placeholder="oto" step="any"> – <input type="number" id="cMax" placeholder="oto" step="any"></div>
         </div>
+        <label class="chk" title="Ölçümlerin görmediği bölgeleri (kesitlerin sol ve sağ alt köşeleri) dilimlerde ve 3B kesitlerde soluk göster. Eski .elris3d dosyalarında bu bilgi yoktur: hacmi yeniden oluşturun."><input type="checkbox" id="sPale" checked> Veri bulunmayan köşeleri soluklaştır</label>
       </section>
 
       <section id="lineCtl">
@@ -100,6 +101,11 @@
           <input type="range" id="sliceK" min="0" max="0" value="0">
           <span id="sliceLbl" class="mono"></span>
         </div>
+        <div class="row" id="sliceBtns">
+          <button id="btnGif" disabled title="Bütün derinlik dilimlerini hareketli GIF olarak indir (tek dilim görünümü, ekrandaki yakınlaştırmayla)">⤓ GIF olarak kaydet</button>
+          <button id="btnFit" disabled title="Hacmi ve hat adlarını ekrana sığdır (çift tık)">⤢ Sığdır</button>
+        </div>
+        <div class="hint">Tek dilimde · Tekerlek: yakınlaştır · Sürükle: kaydır · Çift tık: sığdır</div>
         <label class="chk"><input type="checkbox" id="sShowLines" checked> Hat izleri ve elektrotlar</label>
         <label class="chk"><input type="checkbox" id="sNames" checked> Hat adları</label>
       </section>
@@ -133,6 +139,7 @@
 <script src="colormaps.js"></script>
 <script src="i18n.js"></script>
 <script src="theme.js"></script>
+<script src="gif.js"></script>
 <script src="map.js"></script>
 </body>
 </html>

@@ -37,10 +37,11 @@ const G = {
   lines: [],          // {path, info, on}
   vol: null,          // sunucudan gelen hacim
   k: 0, mode: "one", view: "slices", play: null,
+  cam2: { z: 1, cx: null, cy: null }, fast: false,   // dilim penceresi
   iso: [],            // {level, tris: Float32Array}
   cam: { yaw: -0.6, pitch: 0.55, dist: 1, tx: 0, ty: 0, tz: 0 },
 };
-const OPT_IDS = ["gX", "gY", "gAz", "gSp", "gSide", "oLevels", "oZmax", "oStep", "oHw", "cCmap", "cRev", "cN", "cMin", "cMax",
+const OPT_IDS = ["gX", "gY", "gAz", "gSp", "gSide", "oLevels", "oZmax", "oStep", "oHw", "cCmap", "cRev", "cN", "cMin", "cMax", "sPale",
   "sShowLines", "sNames", "sGrid", "sCont", "sContLab", "sContEv", "isoVals", "isoAlpha", "xOn", "yOn", "zOn", "vex", "dBox"];
 function saveOpts() { const o = {}; OPT_IDS.forEach((id) => { const e = $("#" + id); o[id] = e.type === "checkbox" ? e.checked : e.value; }); LS.set("geo.opts", o); }
 function loadOpts() { const o = LS.get("geo.opts", {}); OPT_IDS.forEach((id) => { if (id in o) { const e = $("#" + id); if (e.type === "checkbox") e.checked = o[id]; else e.value = o[id]; } }); }
@@ -120,7 +121,9 @@ async function build() {
   } finally { $("#btnBuild").disabled = false; }
 }
 async function showVolume(v) {
-  v.arr = b64f32(v.data); delete v.data;
+  v.arr = b64f32(v.data); delete v.data; v.cov = v.cover ? b64f32(v.cover) : null; delete v.cover;
+  G.cam2 = { z: 1, cx: null, cy: null }; sliceCache.clear(); slicePx = 0;
+  $("#btnGif").disabled = $("#btnFit").disabled = false; $("#sPale").disabled = !v.cov;
   G.vol = v; G.iso = []; G.k = Math.min(G.k, v.nz - 1);
   $("#sliceK").max = v.nz - 1; $("#sliceK").value = G.k;
   $("#btnPng").disabled = false; $("#btnCsv").disabled = false; $("#btnSaveVol").disabled = false;
@@ -143,7 +146,7 @@ async function showVolume(v) {
 const baseName = (p) => p.split(/[\\/]/).pop();
 const dirName = (p) => p.replace(/[\\/][^\\/]*$/, "");
 // dosyayla birlikte saklanan görünüm ayarları (hat/ızgara seçenekleri değil)
-const VIEW_IDS = ["cCmap", "cRev", "cN", "cMin", "cMax", "sShowLines", "sNames",
+const VIEW_IDS = ["cCmap", "cRev", "cN", "cMin", "cMax", "sPale", "sShowLines", "sNames",
   "sGrid", "sCont", "sContLab", "sContEv", "isoVals", "isoAlpha", "xOn", "yOn", "zOn", "xPos", "yPos", "zPos", "vex", "dBox"];
 function viewState() {
   const o = {}; VIEW_IDS.forEach((id) => { const e = $("#" + id); o[id] = e.type === "checkbox" ? e.checked : e.value; });
@@ -235,31 +238,40 @@ function bilin(get, n1, n2, u, v) {
 // bir kesiti pw×ph piksellik görüntüye çevir; get(c, b): c = 0..n1-1 (soldan sağa), b = 0..n2-1 (aşağıdan yukarı
 // ya da flipV ile yukarıdan aşağı). Renk her pikselde ayrı seçildiği için bant sınırları keskin kalır.
 // nodes: görüntü ilk–son düğüm arasını kaplar (3B dörtgenleri); yoksa yarım hücre taşar (2B paneller)
-function rasterize(get, n1, n2, pw, ph, sc, flipV, nodes = false) {
+function rasterize(get, n1, n2, pw, ph, sc, o = {}) {
   pw = Math.max(1, Math.round(pw)); ph = Math.max(1, Math.round(ph));
-  const data = new Uint8ClampedArray(pw * ph * 4);
-  const U = (p, n, m) => (nodes ? (p / Math.max(1, m - 1)) * (n - 1) : ((p + 0.5) / m) * n - 0.5);
+  const data = new Uint8ClampedArray(pw * ph * 4), e = o.nodes ? 0 : 0.5;
+  const [u0, u1, v0, v1] = o.win || [-e, n1 - 1 + e, -e, n2 - 1 + e];
+  const at01 = (p, m) => (o.nodes ? p / Math.max(1, m - 1) : (p + 0.5) / m);
+  const us = Float64Array.from({ length: pw }, (_, p) => u0 + at01(p, pw) * (u1 - u0));
   for (let py = 0; py < ph; py++) {
-    const vv = U(py, n2, ph), b = flipV ? vv : n2 - 1 - vv;
+    const t = at01(py, ph) * (v1 - v0), b = o.flipV ? v0 + t : v1 - t;
     for (let px = 0; px < pw; px++) {
-      const val = bilin(get, n1, n2, U(px, n1, pw), b), o = (py * pw + px) * 4;
+      const val = bilin(get, n1, n2, us[px], b), q = (py * pw + px) * 4;
       if (!isFinite(val)) continue;
-      const c3 = colorOf(sc, val); data[o] = c3[0]; data[o + 1] = c3[1]; data[o + 2] = c3[2]; data[o + 3] = 255;
+      const c3 = colorOf(sc, val), dim = o.cov && bilin(o.cov, n1, n2, us[px], b) < covTol();
+      for (let c = 0; c < 3; c++) data[q + c] = dim ? 0.25 * c3[c] + 0.75 * o.bg[c] : c3[c];
+      data[q + 3] = 255;
     }
   }
   return { data, w: pw, h: ph };
 }
-const sliceCache = new Map();
-function sliceImage(k, sc, pw, ph) {
-  const v = G.vol, dpr = window.devicePixelRatio || 1;
-  const W = Math.round(pw * dpr), H = Math.round(ph * dpr);
-  const key = [v.id, k, W, H, sc.lo, sc.hi, sc.ncol, $("#cCmap").value, $("#cRev").checked].join("|");
+// ---- veri kapsamı: hacimle gelen "kenara uzaklık" (m); eksi ise ölçümlerin görmediği köşe bölgesi
+const covAt = (k, j, i) => G.vol.cov[(k * G.vol.ny + j) * G.vol.nx + i];
+const covTol = () => -1e-3 * G.vol.step;
+const paleOn = () => !!(G.vol && G.vol.cov && $("#sPale").checked);
+const bgRGB = () => (css("--plotbg").match(/[0-9a-f]{2}/gi) || ["15", "18", "1d"]).slice(0, 3).map((h) => parseInt(h, 16));
+const sliceCache = new Map(); let slicePx = 0;
+// dilimin win = [u0, u1, v0, v1] (düğüm koordinatı) penceresi, W×H piksel
+function sliceImage(k, sc, W, H, win) {
+  const v = G.vol, pale = paleOn(), bg = bgRGB();
+  const key = [v.id, k, W, H, win.map((x) => x.toFixed(4)), sc.lo, sc.hi, sc.ncol, $("#cCmap").value, $("#cRev").checked, pale ? bg : ""].join("|");
   if (sliceCache.has(key)) return sliceCache.get(key);
-  const r = rasterize((i, j) => at(k, j, i), v.nx, v.ny, W, H, sc, false);
+  const r = rasterize((i, j) => at(k, j, i), v.nx, v.ny, W, H, sc, { win, bg, cov: pale ? (i, j) => covAt(k, j, i) : null });
   const c = document.createElement("canvas"); c.width = r.w; c.height = r.h;
   c.getContext("2d").putImageData(new ImageData(r.data, r.w, r.h), 0, 0);
-  if (sliceCache.size > 120) sliceCache.clear();
-  sliceCache.set(key, c);
+  if (slicePx > 6e7) { sliceCache.clear(); slicePx = 0; }
+  sliceCache.set(key, c); slicePx += r.w * r.h;
   return c;
 }
 // ---- kontur ve ızgara çizgileri (düğüm koordinatlarında: u = 0..n1-1, v = 0..n2-1)
@@ -270,7 +282,7 @@ function contourLevels(sc) {              // renk bandı sınırları, her "aral
 }
 // Marching squares, görüntüyle aynı çift doğrusal yüzeyin inceltilmiş örneklerinde: çizgiler bant sınırına oturur.
 // over: 2B panellerdeki gibi yarım hücre taşar. Döndürür: her seviye için [u1, v1, u2, v2, …]
-function contourSegs(get, n1, n2, levels, over) {
+function contourSegs(get, n1, n2, levels, over, cov) {
   const out = levels.map(() => []);
   if (n1 < 2 || n2 < 2 || !levels.length) return out;
   const f = Math.max(1, Math.min(4, Math.floor(Math.sqrt(120000 / (n1 * n2))))), e = over ? 0.5 : 0;
@@ -283,6 +295,7 @@ function contourSegs(get, n1, n2, levels, over) {
     const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
     if (!(hi > lo)) continue;                                // düz ya da NaN
     const u0 = U(i), u1 = U(i + 1), v0 = W(j), v1 = W(j + 1);
+    if (cov && bilin(cov, n1, n2, (u0 + u1) / 2, (v0 + v1) / 2) < covTol()) continue;      // veri kapsamı dışı
     levels.forEach((L, li) => {
       if (L < lo || L >= hi) return;
       const ka = a > L, kb = b > L, kc = c > L, kd = d > L, t = (p, q) => (L - p) / (q - p), P = [];
@@ -301,10 +314,10 @@ function contourSegs(get, n1, n2, levels, over) {
 }
 const contCache = new Map();
 function sliceContours(k, sc, levels) {
-  const v = G.vol, key = [v.id, k, levels.join(",")].join("|");
+  const v = G.vol, pale = paleOn(), key = [v.id, k, pale, levels.join(",")].join("|");
   if (!contCache.has(key)) {
     if (contCache.size > 120) contCache.clear();
-    contCache.set(key, contourSegs((i, j) => at(k, j, i), v.nx, v.ny, levels, true));
+    contCache.set(key, contourSegs((i, j) => at(k, j, i), v.nx, v.ny, levels, true, pale ? (i, j) => covAt(k, j, i) : null));
   }
   return contCache.get(key);
 }
@@ -325,32 +338,80 @@ function placeLabels(ctx, levels, cands, ok) {
   });
   ctx.restore();
 }
+// hat adları: başlangıç noktasının dışına, hattın uzantısı boyunca yazılır (paralel hatlarda üst üste binmez)
+function nameLabels(ctx, pw, ph) {
+  ctx.font = "10px Segoe UI, sans-serif";
+  return G.vol.traces.map((t) => {
+    const n = t.xy.length, p = t.xy[0], q = t.xy[Math.min(n - 1, Math.max(1, Math.round(n / 10)))] || p;
+    const L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ox = -(q[0] - p[0]) / L, oy = (q[1] - p[1]) / L;
+    const max = 0.35 * (Math.abs(ox) * pw + Math.abs(oy) * ph);
+    let txt = t.name, m = txt.length;
+    while (m > 4 && ctx.measureText(txt).width > max) { m--; txt = t.name.slice(0, Math.ceil(m / 2)) + "…" + t.name.slice(t.name.length - Math.floor(m / 2)); }
+    const e = 9 + ctx.measureText(txt).width, sx = 7 * Math.abs(oy), sy = 7 * Math.abs(ox);
+    return { p, ox, oy, txt, x0: Math.min(6 * ox, e * ox) - sx, x1: Math.max(6 * ox, e * ox) + sx, y0: Math.min(6 * oy, e * oy) - sy, y1: Math.max(6 * oy, e * oy) + sy };
+  });
+}
+function drawNames(ctx, P, labels) {
+  ctx.font = "10px Segoe UI, sans-serif"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  for (const l of labels) {
+    const flip = l.ox < -0.02 || (Math.abs(l.ox) <= 0.02 && l.oy > 0);
+    ctx.save(); ctx.translate(P.X(l.p[0]), P.Y(l.p[1])); ctx.rotate(Math.atan2(l.oy, l.ox) + (flip ? Math.PI : 0));
+    ctx.textAlign = flip ? "right" : "left";
+    ctx.strokeStyle = css("--plotbg"); ctx.lineWidth = 3; ctx.strokeText(l.txt, flip ? -6 : 6, 0);
+    ctx.fillStyle = css("--fg"); ctx.fillText(l.txt, flip ? -6 : 6, 0); ctx.restore();
+  }
+}
+// panel yerleşimi: hacim ve hat adları (px,py,pw,ph) alanına birlikte sığar; cam.z > 1 ise yakınlaştırılmış pencere
+function layoutPanel(px, py, pw, ph, labels, cam) {
+  const v = G.vol, Wm = (v.nx - 1) * v.step || 1, Hm = (v.ny - 1) * v.step || 1;
+  const ext = (s) => {                                       // hacmin dört yanında gereken pay (piksel)
+    const e = { l: v.step / 2 * s, r: v.step / 2 * s, t: v.step / 2 * s, b: v.step / 2 * s };
+    for (const q of labels) {
+      const x = q.p[0] * s, y = (Hm - q.p[1]) * s;
+      e.l = Math.max(e.l, -(x + q.x0)); e.r = Math.max(e.r, x + q.x1 - Wm * s); e.t = Math.max(e.t, -(y + q.y0)); e.b = Math.max(e.b, y + q.y1 - Hm * s);
+    }
+    e.w = e.l + Wm * s + e.r; e.h = e.t + Hm * s + e.b; return e;
+  };
+  let lo = 0, hi = Math.min(pw / Wm, ph / Hm);
+  for (let i = 0; i < 40; i++) { const s = (lo + hi) / 2, e = ext(s); if (e.w <= pw && e.h <= ph) lo = s; else hi = s; }
+  const z = cam ? cam.z : 1, s = (lo || hi) * z, e = ext(s), w = Math.min(pw, e.w), h = Math.min(ph, e.h);
+  const x0 = px + (pw - w) / 2, y0 = py + (ph - h) / 2, lim = (a, b) => Math.max(0, Math.min(b, a));
+  const ox = lim(e.l + (cam && cam.cx != null ? cam.cx : Wm / 2) * s - w / 2, e.w - w);
+  const oy = lim(e.t + (Hm - (cam && cam.cy != null ? cam.cy : Hm / 2)) * s - h / 2, e.h - h);
+  if (cam && z > 1) { cam.cx = (ox + w / 2 - e.l) / s; cam.cy = Hm - (oy + h / 2 - e.t) / s; }
+  const X = (x) => x0 + e.l - ox + x * s, Y = (y) => y0 + e.t - oy + (Hm - y) * s;
+  const ix = (a) => (a - x0 - e.l + ox) / s, iy = (b) => Hm - (b - y0 - e.t + oy) / s;
+  return { x0, y0, w, h, s, X, Y, ix, iy, vr: [ix(x0), ix(x0 + w), iy(y0 + h), iy(y0)], args: [px, py, pw, ph, labels] };
+}
 // bir paneli çiz: (px,py,pw,ph) piksel alanı; eşit ölçek
 function drawPanel(ctx, k, sc, px, py, pw, ph, opts) {
-  const v = G.vol, Wm = (v.nx - 1) * v.step || 1, Hm = (v.ny - 1) * v.step || 1;
-  const s = Math.min(pw / Wm, ph / Hm), w = Wm * s, h = Hm * s;
-  const x0 = px + (pw - w) / 2, y0 = py + (ph - h) / 2;
-  const X = (x) => x0 + x * s, Y = (y) => y0 + h - y * s;
+  const v = G.vol, st = v.step, Wm = (v.nx - 1) * st || 1, Hm = (v.ny - 1) * st || 1;
   ctx.save();
+  const labels = opts.lines && opts.names ? nameLabels(ctx, pw, ph) : [];
+  const P = layoutPanel(px, py, pw, ph, labels, opts.cam), { x0, y0, w, h, X, Y, ix, iy } = P;
+  ctx.beginPath(); ctx.rect(x0, y0, w, h); ctx.clip();
   ctx.fillStyle = css("--bg3"); ctx.globalAlpha = 0.35; ctx.fillRect(x0, y0, w, h); ctx.globalAlpha = 1;
   ctx.imageSmoothingEnabled = false;
-  // yarım hücre taşma: hücre merkezleri ızgara düğümlerinde; görüntü ekran çözünürlüğünde üretilir
-  const iw = (Wm + v.step) * s, ih = (Hm + v.step) * s;
-  ctx.drawImage(sliceImage(k, sc, iw, ih), X(-v.step / 2), Y(Hm + v.step / 2), iw, ih);
+  // yarım hücre taşma: hücre merkezleri ızgara düğümlerinde; yalnız görünen bölüm, ekran çözünürlüğünde üretilir
+  const a = Math.max(x0, X(-st / 2)), b = Math.min(x0 + w, X(Wm + st / 2)), c = Math.max(y0, Y(Hm + st / 2)), d = Math.min(y0 + h, Y(-st / 2));
+  if (b > a && d > c) {
+    const win = [ix(a) / st, ix(b) / st, iy(d) / st, iy(c) / st];
+    ctx.drawImage(sliceImage(k, sc, Math.max(1, Math.round((b - a) * opts.res)), Math.max(1, Math.round((d - c) * opts.res)), win), a, c, b - a, d - c);
+  }
   if ($("#sGrid").checked) {
     ctx.strokeStyle = "rgba(90,90,90,0.75)"; ctx.lineWidth = 0.8; ctx.setLineDash([4, 3]); ctx.beginPath();
-    const [tx, ty] = mapTicks(w, h, !opts.labels);
+    const [tx, ty] = mapTicks(w, h, !opts.labels, P.vr);
     for (const t of tx) { ctx.moveTo(X(t), y0); ctx.lineTo(X(t), y0 + h); }
     for (const t of ty) { ctx.moveTo(x0, Y(t)); ctx.lineTo(x0 + w, Y(t)); }
     ctx.stroke(); ctx.setLineDash([]);
   }
   if ($("#sCont").checked) {
-    const levels = contourLevels(sc), segs = sliceContours(k, sc, levels), st = v.step;
+    const levels = contourLevels(sc), segs = sliceContours(k, sc, levels);
     ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.lineWidth = opts.labels ? 0.9 : 0.6; ctx.beginPath();
     for (const q of segs) for (let i = 0; i < q.length; i += 4) { ctx.moveTo(X(q[i] * st), Y(q[i + 1] * st)); ctx.lineTo(X(q[i + 2] * st), Y(q[i + 3] * st)); }
     ctx.stroke();
     if (opts.labels && $("#sContLab").checked) {
-      const full = (x, y) => isFinite(bilin((i, j) => at(k, j, i), v.nx, v.ny, (x - x0) / s / st, (y0 + h - y) / s / st));
+      const full = (x, y) => isFinite(bilin((i, j) => at(k, j, i), v.nx, v.ny, ix(x) / st, iy(y) / st));
       placeLabels(ctx, levels, segs.map((q) => {
         const c = []; for (let i = 0; i < q.length; i += 24) c.push([X((q[i] + q[i + 2]) / 2 * st), Y((q[i + 1] + q[i + 3]) / 2 * st)]); return c;
       }), ([x, y], lw) => x - lw / 2 > x0 && x + lw / 2 < x0 + w && y - 8 > y0 && y + 8 < y0 + h &&
@@ -362,15 +423,12 @@ function drawPanel(ctx, k, sc, px, py, pw, ph, opts) {
     for (const t of v.traces) {
       ctx.beginPath(); t.xy.forEach((p, i) => (i ? ctx.lineTo(X(p[0]), Y(p[1])) : ctx.moveTo(X(p[0]), Y(p[1])))); ctx.stroke();
       if (opts.dots) for (const p of t.xy) { ctx.beginPath(); ctx.arc(X(p[0]), Y(p[1]), 1.4, 0, 7); ctx.fill(); }
-      if (opts.names) {
-        const p = t.xy[0]; ctx.font = "10px Segoe UI, sans-serif"; ctx.textAlign = "right"; ctx.textBaseline = "middle";
-        ctx.fillStyle = css("--fg"); ctx.fillText(t.name, X(p[0]) - 4, Y(p[1])); ctx.fillStyle = css("--elec");
-      }
     }
+    drawNames(ctx, P, labels);
   }
-  ctx.strokeStyle = css("--line2"); ctx.strokeRect(x0, y0, w, h);
   ctx.restore();
-  return { x0, y0, w, h, s, X, Y };
+  ctx.lineWidth = 1; ctx.strokeStyle = css("--line2"); ctx.strokeRect(x0, y0, w, h);
+  return P;
 }
 function drawColorbar(ctx, sc, x, y, h) {
   const n = sc.ncol, bh = h / n;
@@ -382,24 +440,31 @@ function drawColorbar(ctx, sc, x, y, h) {
   ctx.save(); ctx.translate(x + 64, y + h / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center"; ctx.fillText(T("Özdirenç (Ω·m)"), 0, 0); ctx.restore();
 }
 // harita eksen işaretleri (yerel metre): eksen yazıları ve ızgara aynı değerleri kullanır
-function mapTicks(w, h, small) {
-  const v = G.vol, o = v.origin, Wm = (v.nx - 1) * v.step, Hm = (v.ny - 1) * v.step;
-  return [niceTicks(o[0], o[0] + Wm, Math.max(2, Math.floor(w / (small ? 60 : 90)))).map((t) => t - o[0]),
-    niceTicks(o[1], o[1] + Hm, Math.max(2, Math.floor(h / 50))).map((t) => t - o[1])];
+function mapTicks(w, h, small, vr) {
+  const o = G.vol.origin;
+  return [niceTicks(o[0] + vr[0], o[0] + vr[1], Math.max(2, Math.floor(w / (small ? 60 : 90)))).map((t) => t - o[0]),
+    niceTicks(o[1] + vr[2], o[1] + vr[3], Math.max(2, Math.floor(h / 50))).map((t) => t - o[1])];
+}
+// eksen değeri: işaret aralığını göstermeye yeten ondalık
+function tickFmt(ticks, big) {
+  const st = ticks.length > 1 ? ticks[1] - ticks[0] : 1; let d = 0;
+  while (d < 4 && Math.abs(st * 10 ** d - Math.round(st * 10 ** d)) > 1e-4) d++;
+  return (t) => t.toFixed(Math.max(big || Math.abs(t) >= 1000 ? 0 : 1, d));
 }
 function axesFor(ctx, P) {
-  const v = G.vol, o = v.origin, [tx, ty] = mapTicks(P.w, P.h);
+  const v = G.vol, o = v.origin, [tx, ty] = mapTicks(P.w, P.h, false, P.vr);
   ctx.fillStyle = css("--fg2"); ctx.strokeStyle = css("--fg3"); ctx.font = "11px Segoe UI, sans-serif";
   const big = Math.abs(o[0]) >= 1000 || Math.abs(o[1]) >= 1000;
+  const fx = tickFmt(tx, big), fy = tickFmt(ty, big);
   ctx.textAlign = "center"; ctx.textBaseline = "top";
   for (const q of tx) {
     const x = P.X(q), t = +(q + o[0]).toFixed(6); ctx.beginPath(); ctx.moveTo(x, P.y0 + P.h); ctx.lineTo(x, P.y0 + P.h + 4); ctx.stroke();
-    ctx.fillText(big ? t.toFixed(0) : fmt(t, 1), x, P.y0 + P.h + 6);
+    ctx.fillText(fx(t), x, P.y0 + P.h + 6);
   }
   ctx.textAlign = "right"; ctx.textBaseline = "middle";
   for (const q of ty) {
     const y = P.Y(q), t = +(q + o[1]).toFixed(6); ctx.beginPath(); ctx.moveTo(P.x0 - 4, y); ctx.lineTo(P.x0, y); ctx.stroke();
-    ctx.fillText(big ? t.toFixed(0) : fmt(t, 1), P.x0 - 6, y);
+    ctx.fillText(fy(t), P.x0 - 6, y);
   }
   ctx.textAlign = "center"; ctx.textBaseline = "bottom";
   ctx.fillText(big ? T("Doğu (m)") : "x (m)", P.x0 + P.w / 2, P.y0 + P.h + 34);
@@ -412,46 +477,100 @@ function axesFor(ctx, P) {
 let lastPanel = null;
 function drawSlices() {
   const cv = $("#cv2d"), { ctx, W, H } = setupCanvas(cv);
+  lastPanel = drawSliceView(ctx, W, H, G.k, G.mode, G.cam2, (window.devicePixelRatio || 1) * (G.fast ? 0.5 : 1));
+  cv.style.cursor = lastPanel && G.cam2.z > 1 ? "grab" : "";
+}
+// ekran ve GIF için ortak çizim; res: dilim görüntüsünün piksel yoğunluğu
+function drawSliceView(ctx, W, H, cur, mode, cam, res) {
   ctx.fillStyle = css("--plotbg"); ctx.fillRect(0, 0, W, H);
-  lastPanel = null;
-  if (!G.vol) return;
-  const sc = scale(), v = G.vol;
-  const opts = { lines: $("#sShowLines").checked, names: $("#sNames").checked, dots: true, labels: true };
-  if (G.mode === "one") {
+  if (!G.vol) return null;
+  const sc = scale(), v = G.vol, lines = $("#sShowLines").checked;
+  if (mode === "one") {
     const big = Math.abs(v.origin[0]) >= 1000 || Math.abs(v.origin[1]) >= 1000;
-    const P = drawPanel(ctx, G.k, sc, big ? 84 : 66, 34, W - (big ? 84 : 66) - 110, H - 34 - 50, opts);
-    axesFor(ctx, P); lastPanel = P;
+    const P = drawPanel(ctx, cur, sc, big ? 84 : 66, 34, W - (big ? 84 : 66) - 110, H - 34 - 50,
+      { lines, names: $("#sNames").checked, dots: true, labels: true, cam, res });
+    axesFor(ctx, P);
     ctx.fillStyle = css("--fg"); ctx.font = "600 13px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
-    ctx.fillText(T`Derinlik ${fmt(v.depths[G.k])} m`, P.x0, 10);
+    ctx.fillText(T`Derinlik ${fmt(v.depths[cur])} m`, P.x0, 10);
     drawColorbar(ctx, sc, W - 96, P.y0, P.h);
-  } else {
-    const n = v.nz, Wm = (v.nx - 1) * v.step || 1, Hm = (v.ny - 1) * v.step || 1;
-    const aw = W - 110, ah = H - 16;
-    let best = null;
-    for (let c = 1; c <= n; c++) {         // panel boyutunu en büyük yapan sütun sayısı
-      const r = Math.ceil(n / c), pw = aw / c, ph = ah / r - 16, s = Math.min(pw / Wm, (ph) / Hm);
-      if (!best || s > best.s) best = { c, r, pw, ph, s };
-    }
-    for (let k = 0; k < n; k++) {
-      const c = k % best.c, r = Math.floor(k / best.c);
-      const px = 8 + c * best.pw, py = 8 + r * (best.ph + 16);
-      const P = drawPanel(ctx, k, sc, px + 2, py + 14, best.pw - 4, best.ph - 2, { lines: opts.lines, names: false, dots: false });
-      ctx.fillStyle = k === G.k ? css("--acc") : css("--fg2"); ctx.font = "11px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
-      ctx.fillText(`${fmt(v.depths[k])} m`, P.x0, P.y0 - 2);
-    }
-    drawColorbar(ctx, sc, W - 96, 20, Math.min(H - 40, 360));
+    return P;
   }
+  const n = v.nz, Wm = (v.nx - 1) * v.step || 1, Hm = (v.ny - 1) * v.step || 1;
+  const aw = W - 110, ah = H - 16;
+  let best = null;
+  for (let c = 1; c <= n; c++) {         // panel boyutunu en büyük yapan sütun sayısı
+    const r = Math.ceil(n / c), pw = aw / c, ph = ah / r - 16, s = Math.min(pw / Wm, (ph) / Hm);
+    if (!best || s > best.s) best = { c, r, pw, ph, s };
+  }
+  for (let k = 0; k < n; k++) {
+    const c = k % best.c, r = Math.floor(k / best.c);
+    const px = 8 + c * best.pw, py = 8 + r * (best.ph + 16);
+    const P = drawPanel(ctx, k, sc, px + 2, py + 14, best.pw - 4, best.ph - 2, { lines, res });
+    ctx.fillStyle = k === cur ? css("--acc") : css("--fg2"); ctx.font = "11px Segoe UI, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "bottom";
+    ctx.fillText(`${fmt(v.depths[k])} m`, P.x0, P.y0 - 2);
+  }
+  drawColorbar(ctx, sc, W - 96, 20, Math.min(H - 40, 360));
+  return null;
+}
+// ---- dilimlerde yakınlaştırma / kaydırma / sığdırma
+function fitSlice() { G.cam2 = { z: 1, cx: null, cy: null }; G.fast = false; draw(); }
+let fastTimer = 0;
+function drawFast() { G.fast = true; clearTimeout(fastTimer); fastTimer = setTimeout(() => { G.fast = false; draw(); }, 160); requestDraw(); }
+function zoomSlice(f, px, py) {                              // (px, py) altındaki nokta yerinde kalır
+  const P = lastPanel, c = G.cam2; if (!P) return;
+  const wx = P.ix(px), wy = P.iy(py), z = Math.min(40, c.z * f);
+  if (z <= 1.001) { G.cam2 = { z: 1, cx: null, cy: null }; drawFast(); return; }
+  if (c.cx == null) { c.cx = P.ix(P.x0 + P.w / 2); c.cy = P.iy(P.y0 + P.h / 2); }
+  c.z = z;
+  for (let i = 0; i < 3; i++) { const L = layoutPanel(...P.args, c); c.cx += wx - L.ix(px); c.cy += wy - L.iy(py); }
+  drawFast();
+}
+function bind2d() {
+  const cv = $("#cv2d"); let drag = null;
+  const on = () => G.view === "slices" && lastPanel;
+  cv.addEventListener("wheel", (e) => { if (!on()) return; e.preventDefault(); const r = cv.getBoundingClientRect(); zoomSlice(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+  cv.addEventListener("mousedown", (e) => { if (on() && G.cam2.z > 1 && e.button === 0) { drag = { x: e.clientX, y: e.clientY }; e.preventDefault(); } });
+  window.addEventListener("mouseup", () => { drag = null; });
+  window.addEventListener("mousemove", (e) => {
+    if (!drag || !on() || G.cam2.z <= 1) return;
+    G.cam2.cx -= (e.clientX - drag.x) / lastPanel.s; G.cam2.cy += (e.clientY - drag.y) / lastPanel.s;
+    drag = { x: e.clientX, y: e.clientY }; drawFast();
+  });
+  cv.addEventListener("dblclick", () => { if (on()) fitSlice(); });
+}
+// ---- dilimleri GIF olarak kaydet: tek dilim görünümü, oynatma hızında, ekrandaki yakınlaştırmayla
+const PLAY_MS = 600;
+async function exportGif() {
+  const v = G.vol, b = $("#btnGif"); if (!v) return;
+  if (G.play) togglePlay();
+  b.disabled = true;
+  try {
+    const r = $("#cv2d").getBoundingClientRect(), f = Math.min(1, 1400 / r.width), cv = document.createElement("canvas");
+    cv.width = Math.round(r.width * f); cv.height = Math.round(r.height * f);
+    const ctx = cv.getContext("2d", { willReadFrequently: true }), gif = gifWriter(cv.width, cv.height);
+    for (let k = 0; k < v.nz; k++) {
+      status(T`GIF hazırlanıyor… ${k + 1}/${v.nz}`);
+      await new Promise((ok) => setTimeout(ok));
+      if (G.vol !== v) { status(T("Hacim değişti; GIF kaydedilmedi")); return; }
+      drawSliceView(ctx, cv.width, cv.height, k, "one", { ...G.cam2 }, 1);
+      gif.frame(ctx.getImageData(0, 0, cv.width, cv.height).data, PLAY_MS);
+    }
+    const blob = gif.done(), link = document.createElement("a");
+    link.download = T("elris2d_derinlik_dilimleri.gif"); link.href = URL.createObjectURL(blob); link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    status(T`GIF indirildi: ${v.nz} dilim, ${(blob.size / 1048576).toFixed(1)} MB`);
+  } catch (e) { status(T("Hata: ") + e.message); } finally { b.disabled = !G.vol; }
 }
 function readout(e) {
   const ro = $("#readout");
   if (!G.vol || G.view !== "slices" || G.mode !== "one" || !lastPanel) { ro.textContent = ""; return; }
   const r = $("#cv2d").getBoundingClientRect(), P = lastPanel, v = G.vol;
-  const x = (e.clientX - r.left - P.x0) / P.s, y = (P.y0 + P.h - (e.clientY - r.top)) / P.s;
+  const mx = e.clientX - r.left, my = e.clientY - r.top, x = P.ix(mx), y = P.iy(my);
   const i = Math.round(x / v.step), j = Math.round(y / v.step);
-  if (i < 0 || j < 0 || i >= v.nx || j >= v.ny) { ro.textContent = ""; return; }
+  if (mx < P.x0 || my < P.y0 || mx > P.x0 + P.w || my > P.y0 + P.h || i < 0 || j < 0 || i >= v.nx || j >= v.ny) { ro.textContent = ""; return; }
   const val = at(G.k, j, i);
   ro.textContent = `x ${fmt(v.origin[0] + x, 2)}  y ${fmt(v.origin[1] + y, 2)}  z ${fmt(v.depths[G.k])} m  ` +
-    (isFinite(val) ? `ρ ${fmtRho(Math.pow(10, val))} Ω·m` : T("veri yok"));
+    (isFinite(val) ? `ρ ${fmtRho(Math.pow(10, val))} Ω·m` + (v.cov && covAt(G.k, j, i) < covTol() ? T(" · veri kapsamı dışında") : "") : T("veri yok"));
 }
 
 // ============================================================ 3B (WebGL)
@@ -567,9 +686,9 @@ function buildSlices() {
   gl3.tex = {};
   const Wm = (v.nx - 1) * v.step, Hm = (v.ny - 1) * v.step, D = v.depths[v.nz - 1], d0 = v.depths[0];
   // dokular ızgaradan ~8 kat ince (en çok ~1024 piksel) üretilir: renk bantları keskin
-  const px = (n1, n2, get) => {
+  const pale = paleOn(), bg = bgRGB(), px = (n1, n2, get, cov) => {
     const f = Math.max(1, Math.min(8, Math.floor(1024 / Math.max(n1, n2))));
-    const r = rasterize(get, n1, n2, (n1 - 1) * f + 1, (n2 - 1) * f + 1, sc, true, true);
+    const r = rasterize(get, n1, n2, (n1 - 1) * f + 1, (n2 - 1) * f + 1, sc, { flipV: true, nodes: true, bg, cov: pale ? cov : null });
     return { a: new Uint8Array(r.data.buffer), w: r.w, h: r.h };
   };
   const quad = (p00, p10, p11, p01) => {   // (u,v) = (0,0) (1,0) (1,1) (0,1)
@@ -580,7 +699,7 @@ function buildSlices() {
   const levels = contourLevels(sc), wantC = $("#sCont").checked, wantG = $("#sGrid").checked;
   const [gx, gy, gd] = boxTicks(), kz = (d) => (v.nz < 2 ? 0 : (d - d0) / (D - d0) * (v.nz - 1)), dz = (k) => d0 + (v.nz < 2 ? 0 : k / (v.nz - 1) * (D - d0));
   const nx1 = gx.map((x) => x / v.step), ny1 = gy.map((y) => y / v.step), nz1 = gd.map(kz).filter((k) => k >= 0);
-  const deco = (s, get, n1, n2, W3, t1, t2) => {
+  const deco = (s, get, n1, n2, W3, t1, t2, cov) => {
     const toBuf = (q) => { const a = new Float32Array(q.length / 2 * 3); for (let i = 0; i < q.length; i += 2) a.set(W3(q[i], q[i + 1]), i / 2 * 3); return { buf: arrBuf(a), n: q.length / 2 }; };
     if (wantG) {                                             // yalnız dolu hücrelerin üzerinde
       const q = [], run = (n, P) => { for (let i = 0; i < (n - 1) * 2; i++) { const a = P(i / 2), b = P((i + 1) / 2), m = P((i + 0.5) / 2); if (isFinite(bilin(get, n1, n2, m[0], m[1]))) q.push(...a, ...b); } };
@@ -588,7 +707,7 @@ function buildSlices() {
       s.grid = toBuf(q);
     }
     if (wantC) {
-      const segs = contourSegs(get, n1, n2, levels, false); let q = []; for (const g of segs) q = q.concat(g);
+      const segs = contourSegs(get, n1, n2, levels, false, pale ? cov : null); let q = []; for (const g of segs) q = q.concat(g);
       s.cont = toBuf(q);
       s.lab = segs.map((g) => { const c = []; for (let i = 0; i < g.length; i += 24) c.push(W3((g[i] + g[i + 2]) / 2, (g[i + 1] + g[i + 3]) / 2)); return c; });
     }
@@ -596,21 +715,21 @@ function buildSlices() {
   // derinlik dilimleri tam derinlikte değil, ilk seviyeden itibaren
   if ($("#zOn").checked) {
     const k = Math.round(+$("#zPos").value * (v.nz - 1)), d = v.depths[k];
-    gl3.tex.z = { tex: texFrom(px(v.nx, v.ny, (i, j) => at(k, j, i))),
+    gl3.tex.z = { tex: texFrom(px(v.nx, v.ny, (i, j) => at(k, j, i), (i, j) => covAt(k, j, i))),
       buf: quad(w(0, 0, d), w(Wm, 0, d), w(Wm, Hm, d), w(0, Hm, d)), axis: 1, c: w(0, 0, d)[1] };
-    deco(gl3.tex.z, (i, j) => at(k, j, i), v.nx, v.ny, (a, b) => w(a * v.step, b * v.step, d), nx1, ny1);
+    deco(gl3.tex.z, (i, j) => at(k, j, i), v.nx, v.ny, (a, b) => w(a * v.step, b * v.step, d), nx1, ny1, (i, j) => covAt(k, j, i));
   }
   if ($("#yOn").checked) {
     const j = Math.round(+$("#yPos").value * (v.ny - 1)), y = j * v.step;
-    gl3.tex.y = { tex: texFrom(px(v.nx, v.nz, (i, k) => at(k, j, i))),
+    gl3.tex.y = { tex: texFrom(px(v.nx, v.nz, (i, k) => at(k, j, i), (i, k) => covAt(k, j, i))),
       buf: quad(w(0, y, d0), w(Wm, y, d0), w(Wm, y, D), w(0, y, D)), axis: 2, c: w(0, y, 0)[2] };
-    deco(gl3.tex.y, (i, k) => at(k, j, i), v.nx, v.nz, (a, b) => w(a * v.step, y, dz(b)), nx1, nz1);
+    deco(gl3.tex.y, (i, k) => at(k, j, i), v.nx, v.nz, (a, b) => w(a * v.step, y, dz(b)), nx1, nz1, (i, k) => covAt(k, j, i));
   }
   if ($("#xOn").checked) {
     const i = Math.round(+$("#xPos").value * (v.nx - 1)), x = i * v.step;
-    gl3.tex.x = { tex: texFrom(px(v.ny, v.nz, (j, k) => at(k, j, i))),
+    gl3.tex.x = { tex: texFrom(px(v.ny, v.nz, (j, k) => at(k, j, i), (j, k) => covAt(k, j, i))),
       buf: quad(w(x, 0, d0), w(x, Hm, d0), w(x, Hm, D), w(x, 0, D)), axis: 0, c: w(x, 0, 0)[0] };
-    deco(gl3.tex.x, (j, k) => at(k, j, i), v.ny, v.nz, (a, b) => w(x, a * v.step, dz(b)), ny1, nz1);
+    deco(gl3.tex.x, (j, k) => at(k, j, i), v.ny, v.nz, (a, b) => w(x, a * v.step, dz(b)), ny1, nz1, (j, k) => covAt(k, j, i));
   }
   gl3.slicesDirty = false;
 }
@@ -800,7 +919,7 @@ function togglePlay() {
   if (G.play) { clearInterval(G.play); G.play = null; $("#btnPlay").textContent = "▶"; return; }
   if (!G.vol) return;
   $("#btnPlay").textContent = "■";
-  G.play = setInterval(() => { G.k = (G.k + 1) % G.vol.nz; $("#sliceK").value = G.k; draw(); }, 600);
+  G.play = setInterval(() => { G.k = (G.k + 1) % G.vol.nz; $("#sliceK").value = G.k; draw(); }, PLAY_MS);
 }
 function exportPng() {
   let cv;
@@ -838,9 +957,9 @@ function bind() {
     G.mode = b.dataset.mode; $$("#sliceMode button").forEach((x) => x.classList.toggle("on", x === b)); draw();
   }));
   $("#sliceK").addEventListener("input", (e) => { G.k = +e.target.value; draw(); });
-  $("#btnPlay").onclick = togglePlay;
+  $("#btnPlay").onclick = togglePlay; $("#btnGif").onclick = exportGif; $("#btnFit").onclick = fitSlice;
   $("#cCmap").addEventListener("change", () => { if ($("#cCmap").value === "earthimager") $("#cN").value = 16; });
-  ["cCmap", "cRev", "cN", "cMin", "cMax"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));
+  ["cCmap", "cRev", "cN", "cMin", "cMax", "sPale"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));
   ["sShowLines", "sNames", "dBox", "isoAlpha"].forEach((id) => $("#" + id).addEventListener(id === "isoAlpha" ? "input" : "change", () => { saveOpts(); draw(); }));
   ["sGrid", "sCont", "sContLab", "sContEv"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); syncContour(); gl3.slicesDirty = true; draw(); }));
   ["xOn", "yOn", "zOn"].forEach((id) => $("#" + id).addEventListener("change", () => { saveOpts(); gl3.slicesDirty = true; draw(); }));
@@ -863,7 +982,7 @@ function bind() {
   new ResizeObserver(() => requestDraw()).observe($("#view"));
   // ana sayfada seçim değişirse (başka sekmede) listeyi tazele
   window.addEventListener("storage", (e) => { if (e.key === "elris2d.geo.files") loadLines(); });
-  bind3d();
+  bind2d(); bind3d();
 }
 
 (async function main() {

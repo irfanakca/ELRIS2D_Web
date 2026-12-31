@@ -454,6 +454,18 @@ const DICT_EN = {
   "Yüklenebilirlik ({0})": "Chargeability ({0})",
   "Arayüz dili: Türkçe · English'e geç (sayfa yenilenir)": "Interface language: English · switch to Turkish (the page reloads)",
   "Önce çalışan ters çözümün bitmesini bekleyin ya da durdurun; dil ondan sonra değiştirilebilir.": "Wait for the running inversion to finish or stop it before changing the language.",
+  "Ölçümlerin görmediği bölgeleri (kesitlerin sol ve sağ alt köşeleri) dilimlerde ve 3B kesitlerde soluk göster. Eski .elris3d dosyalarında bu bilgi yoktur: hacmi yeniden oluşturun.": "Show the zones that the measurements do not see (lower left and right corners of the sections) pale in the slices and the 3D sections. Older .elris3d files do not contain this: build the volume again.",
+  "Veri bulunmayan köşeleri soluklaştır": "Fade the corners without data",
+  "Bütün derinlik dilimlerini hareketli GIF olarak indir (tek dilim görünümü, ekrandaki yakınlaştırmayla)": "Download all depth slices as an animated GIF (single-slice view, with the zoom on the screen)",
+  "⤓ GIF olarak kaydet": "⤓ Save as GIF",
+  "Hacmi ve hat adlarını ekrana sığdır (çift tık)": "Fit the volume and the line names to the window (double-click)",
+  "⤢ Sığdır": "⤢ Fit",
+  "Tek dilimde · Tekerlek: yakınlaştır · Sürükle: kaydır · Çift tık: sığdır": "Single slice · Wheel: zoom · Drag: pan · Double-click: fit",
+  " · veri kapsamı dışında": " · outside the data coverage",
+  "GIF hazırlanıyor… {0}/{1}": "Making the GIF… {0}/{1}",
+  "Hacim değişti; GIF kaydedilmedi": "The volume changed; the GIF was not saved",
+  "elris2d_derinlik_dilimleri.gif": "elris2d_depth_slices.gif",
+  "GIF indirildi: {0} dilim, {1} MB": "GIF downloaded: {0} slices, {1} MB",
 };
 function T(s, ...vals) {
   const key = typeof s === "string" ? s : s.reduce((a, t, i) => a + "{" + (i - 1) + "}" + t);
