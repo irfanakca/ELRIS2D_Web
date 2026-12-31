@@ -88,6 +88,8 @@ EN = {
         "{} already exists; choose the name together with its extension",
     "kaydedilemedi: {}": "could not save: {}",
     "iş yok": "no such job",
+    "{} veride görünür özdirenç sıfır ya da negatif; çözülemez. Veri hazırlama penceresinden (P) çıkarın.":
+        "{} data have zero or negative apparent resistivity and cannot be inverted. Remove them in the data preparation window (P).",
     "sonuç yok": "no result",
     "x\tderinlik\tozdirenc_ohmm\n": "x\tdepth\tresistivity_ohmm\n",
     "hucre,merkez_x,merkez_z,ozdirenc_ohmm,duyarlilik,koseler_x_z\n":

@@ -23,6 +23,7 @@ from scipy.interpolate import griddata
 from . import __version__, __date__, i18n
 from .core.datfile import read_dat, write_subset, median_depth, ARRAY_NAMES
 from .core.inversion import Inversion, InvOptions
+from .core import ceres, qc
 from .i18n import tr
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -299,9 +300,10 @@ def _save_result(job: dict) -> str | None:
         "saved": time.strftime("%Y-%m-%d %H:%M:%S"),
         "data": {"name": os.path.basename(path), "size": st.st_size, "mtime": st.st_mtime},
         "options": job.get("opts", {}), "mask": job.get("mask", []), "status": job["status"],
+        "weights": job.get("weights"),
         "mesh": job.get("mesh"), "model": job["model"], "keep": job["keep"],
         "history": [{"it": h["it"], "rms": _g(h["rms"]), "lam": _g(h.get("lam")), "time": _g(h.get("time")),
-                     "step": _g(h.get("step")), "rho": [_g(v) for v in h["rho"]],
+                     "step": _g(h.get("step")), **({} if h.get("wrms") is None else {"wrms": _g(h["wrms"])}), "rho": [_g(v) for v in h["rho"]],
                      "calc": [_g(v) for v in h["calc"]]} for h in job["history"]],
         "sens": [_g(v) for v in job["sens"]] if job.get("sens") is not None else None,
         "ip": None if not job.get("ip") else {"m": [_g(v) for v in job["ip"]["m"]],
@@ -347,7 +349,7 @@ def _load_result(data_path: str) -> dict | None:
         JOBS[jid] = {"status": rec.get("status", "bitti"), "history": rec["history"], "path": data_path,
                      "opts": rec.get("options", {}), "mask": rec.get("mask", []), "model": rec["model"],
                      "keep": rec["keep"], "sens": rec.get("sens"), "ip": rec.get("ip"),
-                     "mesh": rec.get("mesh"), "created": time.time(), "file": p}
+                     "mesh": rec.get("mesh"), "weights": rec.get("weights"), "created": time.time(), "file": p}
         return {"job": jid, "file": p, "saved": rec.get("saved"), "stale": stale,
                 "options": rec.get("options", {}), "mask": rec.get("mask", []),
                 "status": rec.get("status", "bitti")}
@@ -364,6 +366,8 @@ def _apply_mask(s, mask):
         setattr(s, f_, getattr(s, f_)[keep])
     if s.ip is not None:
         s.ip = s.ip[keep]
+    if s.err is not None:
+        s.err = s.err[keep]
     return s, keep
 
 
@@ -506,10 +510,43 @@ def load():
         p["pseudo_ip"] = _grid_pseudo(p["x"], p["depth"], s.ip)
     elif s.ip is not None:
         p["pseudo_ip"] = None
+    p["ceres"] = _report_payload(ceres.load(path, s))     # CERES ölçüm raporu (<ad>.txt), varsa
     p["path"] = path
     p["name"] = os.path.basename(path)
     p["saved"] = _load_result(path)   # kayıtlı ters çözüm sonucu (varsa)
     return jsonify(p)
+
+
+def _list(a, digits=6):
+    """JSON listesi; sonlu olmayan değer null."""
+    return [None if not np.isfinite(v) else float(f"{v:.{digits}g}") for v in np.asarray(a, float)]
+
+
+def _report_payload(rep):
+    if rep is None:
+        return None
+    return {"name": os.path.basename(rep.path), "matched": rep.matched, "err": _list(rep.err),
+            **{k: _list(rep.values[k]) for k in ("snr", "dv", "i", "vout", "rc")}}
+
+
+@app.post("/api/qc")
+def data_check():
+    """Veri hazırlama penceresi: şüpheli ölçüler ve elektrotlar (öneri; hiçbir şey çıkarılmaz)."""
+    js = request.json
+    try:
+        s = read_dat(js["path"])
+        if s.n != js.get("n", s.n):
+            return jsonify({"error": tr("veri dosyası açıldıktan sonra değişmiş; dosyayı yeniden açın")}), 409
+        r = qc.check(s, ceres.load(js["path"], s), js.get("mask", []), js.get("limits"))
+    except Exception as e:
+        return jsonify({"error": tr("Okunamadı: {}", e)}), 400
+    el = r["electrodes"]
+    return jsonify({"levels": [{**v, "idx": v["idx"].tolist()} for v in r["levels"]],
+                    "dev": _list(r["dev"], 4), "k": _list(r["k"], 4), "rep": _list(r["rep"], 4),
+                    "flags": {k: v.tolist() for k, v in r["flags"].items()}, "suspect": r["suspect"].tolist(),
+                    "electrodes": {**{k: el[k].tolist() for k in ("x", "nc", "np", "sc", "sp")}, "rc": _list(el["rc"]),
+                                   "bad": el["bad"]},
+                    "limits": r["limits"], "defaults": qc.DEFAULTS})
 
 
 @app.post("/api/savecopy")
@@ -539,10 +576,17 @@ def save_copy():
         if os.path.exists(path):          # pencere bu adı sormadı: sessizce üzerine yazma
             return jsonify({"error": tr("{} zaten var; adı uzantısıyla birlikte seçin", os.path.basename(path))}), 409
     try:
+        rep = ceres.load(src, read_dat(src))
         n = write_subset(src, path, mask)
     except (OSError, ValueError) as e:
         return jsonify({"error": tr("kaydedilemedi: {}", e)}), 400
-    return jsonify({"path": path, "n": n})
+    out = {"path": path, "n": n}
+    if rep:                               # raporun kopyası: ağırlıklandırma yeni dosyada da kullanılabilsin
+        try:
+            out["report"] = ceres.write_subset(rep, path, [int(i) for i in mask])
+        except OSError:
+            out["report"] = None
+    return jsonify(out)
 
 
 # ---------------------------------------------------------------- ters çözüm
@@ -550,15 +594,24 @@ def _run_job(jid: str, path: str, opts: dict, mask: list):
     job = JOBS[jid]
     try:
         s = read_dat(path)
+        valid = {f.name for f in fields(InvOptions)}
+        o = InvOptions(**{k: v for k, v in opts.items() if k in valid and v is not None and v != ""})
+        if o.weighting == "ceres":
+            rep = ceres.load(path, s)
+            s.err = rep.err if rep else None
         keep = np.ones(s.n, bool)
         if mask:
             s, keep = _apply_mask(s, mask)
-        valid = {f.name for f in fields(InvOptions)}
-        o = InvOptions(**{k: v for k, v in opts.items() if k in valid and v is not None and v != ""})
+        nbad = int(np.sum(~(s.rho > 0)))
+        if nbad:
+            raise ValueError(tr("{} veride görünür özdirenç sıfır ya da negatif; çözülemez. Veri hazırlama penceresinden (P) çıkarın.", nbad))
         job["status"] = "kuruluyor"
         t0 = time.time()
         inv = Inversion(s, o)
         job["inv"] = inv
+        if o.weighting == "ceres" and inv.w is not None:      # rapor yoksa eşit ağırlık kullanılır
+            job["weights"] = {"min": float(inv.w.min()), "max": float(inv.w.max()),
+                              "err": float(np.nanmedian(s.err)), "floor": float(o.err_floor)}
         job["model"] = _model_payload(inv)
         job["mesh"] = {"nodes": int(inv.fwd.mesh.n), "nx": int(inv.fwd.mesh.nx), "nz": int(inv.fwd.mesh.nz),
                        "k": len(inv.fwd.k), "setup": round(time.time() - t0, 3)}
@@ -567,7 +620,8 @@ def _run_job(jid: str, path: str, opts: dict, mask: list):
 
         def cb(r):
             job["history"].append({"it": r.it, "rms": r.rms, "lam": r.lam, "time": r.time,
-                                   "step": r.step, "rho": r.rho, "calc": r.rho_calc})
+                                   "step": r.step, "rho": r.rho, "calc": r.rho_calc,
+                                   **({} if r.wrms is None else {"wrms": r.wrms})})
             job["updated"] = time.time()
 
         inv.run(cb)
@@ -612,10 +666,10 @@ def job_status(jid):
         h = job["history"]
         return jsonify({"status": job["status"], "error": job.get("error"), "n_hist": len(h),
                         "rms": h[-1]["rms"] if h else None, "rms0": h[0]["rms"] if h else None,
-                        "file": job.get("file")})
+                        "weights": job.get("weights"), "file": job.get("file")})
     since = int(request.args.get("since", 0))
     out = {"status": job["status"], "error": job.get("error"), "mesh": job.get("mesh"),
-           "history": job["history"][since:], "n_hist": len(job["history"])}
+           "weights": job.get("weights"), "history": job["history"][since:], "n_hist": len(job["history"])}
     if since == 0 or "model_sent" not in job:
         out["model"] = job.get("model")
         out["keep"] = job.get("keep")
